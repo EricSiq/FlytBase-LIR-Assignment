@@ -8,7 +8,7 @@ import { createIncidentServer } from '../../incident-service/src/server.mjs';
 import { evaluateTwoParticipantSlice } from '../src/checks-slice.mjs';
 import { verifyIsolatedTarget } from '../src/target-guard.mjs';
 import { validateFinding } from '../src/validate.mjs';
-import { runTwoBrowserSlice } from '../e2e/two-browser-slice.mjs';
+import { runTwoBrowserClosureCase, runTwoBrowserSlice } from '../e2e/two-browser-slice.mjs';
 
 test('verifyIsolatedTarget requires ownership nonce and refuses spoofed loopback healthz', async () => {
   assert.equal((await verifyIsolatedTarget('https://prod.example.com', { expectedNonce: 'nonce-1234567890abcd' })).ok, false);
@@ -143,6 +143,8 @@ test('runTwoBrowserSlice measures DOM observations and returns INCONCLUSIVE when
               click: async () => {},
               waitForSelector: async () => {},
               waitForFunction: async () => { throw new Error('timeout'); },
+              evaluate: async () => '',
+              screenshot: async () => {},
               locator: (sel) => ({
                 getAttribute: async () => (sel === 'main.lir-shell' ? 'connected' : null),
                 evaluateAll: async () => [],
@@ -169,6 +171,50 @@ test('runTwoBrowserSlice measures DOM observations and returns INCONCLUSIVE when
     const savedEvidence = JSON.parse(readFileSync(res.evidencePath, 'utf8'));
     assert.equal(savedEvidence.browserEvidenceB.wasDisconnectedDuringOutage, false);
     assert.equal(savedEvidence.browserEvidenceB.latestSeq, undefined);
+  } finally {
+    await srv.close();
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('runTwoBrowserClosureCase marks BLOCKED without target and INCONCLUSIVE when DOM closure attrs are missing', async () => {
+  const outDir = mkdtempSync(join(tmpdir(), 'closure-check-'));
+  const srv = createIncidentServer({});
+  try {
+    const blocked = await runTwoBrowserClosureCase({
+      targetUrl: null,
+      outDir: join(outDir, 'blocked'),
+      pwModuleUrl: 'file:///nonexistent-playwright/index.mjs',
+    });
+    assert.equal(blocked.status, 'BLOCKED');
+
+    const { host, port } = await srv.start();
+    const mockPwPath = join(outDir, 'mock-pw-closure.mjs');
+    writeFileSync(mockPwPath, `
+      export const chromium = {
+        executablePath: () => ${JSON.stringify(process.execPath)},
+        launch: async () => ({
+          newContext: async () => ({
+            newPage: async () => ({
+              goto: async () => {}, fill: async () => {}, click: async () => {},
+              waitForSelector: async () => {},
+              evaluate: async () => '',
+              screenshot: async () => {},
+              locator: () => ({ getAttribute: async () => null }),
+            }),
+          }),
+          close: async () => {},
+        }),
+      };
+    `, 'utf8');
+    const inc = await runTwoBrowserClosureCase({
+      targetUrl: `http://${host}:${port}`,
+      expectedNonce: srv.targetNonce,
+      outDir: join(outDir, 'inc'),
+      pwModuleUrl: pathToFileURL(mockPwPath).href,
+    });
+    assert.equal(inc.status, 'INCONCLUSIVE');
+    assert.ok(inc.finding.uncertainty.includes('missing-closure-dom-observation'));
   } finally {
     await srv.close();
     rmSync(outDir, { recursive: true, force: true });

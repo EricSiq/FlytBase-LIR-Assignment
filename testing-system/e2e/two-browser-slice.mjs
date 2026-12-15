@@ -2,8 +2,10 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { redactValue } from '../src/artifact-store.mjs';
 import { evaluateTwoParticipantSlice } from '../src/checks-slice.mjs';
 import { verifyIsolatedTarget } from '../src/target-guard.mjs';
+import { assertValidFinding } from '../src/validate.mjs';
 
 /**
  * Checks if Playwright and its Chromium binary are available without mutating any target.
@@ -34,6 +36,15 @@ async function waitQuietly(fn, timeout = 5000) {
   } catch {
     return false;
   }
+}
+
+async function captureSafeScreenshot(page, outPath, sensitiveStrings = []) {
+  const visibleText = await page.evaluate(() => document.body?.innerText ?? '');
+  const hasSecret = sensitiveStrings.some((s) => typeof s === 'string' && s.length > 0 && visibleText.includes(s))
+    || /Bearer\s+[A-Za-z0-9._~+/-]{8,}/i.test(visibleText);
+  if (hasSecret) return { saved: false, reason: 'sensitive-data-detected' };
+  await page.screenshot({ path: outPath });
+  return { saved: true, path: outPath };
 }
 
 async function joinViaUi(page, origin, { incidentId, inviteToken, participantName }) {
@@ -199,13 +210,18 @@ export async function runTwoBrowserSlice({
     };
 
     const evidencePath = join(outDir, 'evidence.json');
-    writeFileSync(evidencePath, JSON.stringify({
+    const sensitive = [created.ownerToken, created.inviteToken, expectedNonce].filter(Boolean);
+    const screenshotA = await captureSafeScreenshot(pageA, join(outDir, 'browser-a.png'), sensitive);
+    const screenshotB = await captureSafeScreenshot(pageB, join(outDir, 'browser-b.png'), sensitive);
+
+    writeFileSync(evidencePath, JSON.stringify(redactValue({
       expectedMarkerId: marker.eventId,
       expectedLatestSeq: svcState.latestSeq,
       browserEvidenceA,
       browserEvidenceB,
       serviceEvents,
-    }, null, 2), 'utf8');
+      screenshots: { a: screenshotA, b: screenshotB },
+    }), null, 2), 'utf8');
 
     const finding = evaluateTwoParticipantSlice({
       runId,
@@ -219,6 +235,117 @@ export async function runTwoBrowserSlice({
       browserEvidenceB,
     });
     const findingPath = join(outDir, 'finding.json');
+    writeFileSync(findingPath, JSON.stringify(finding, null, 2), 'utf8');
+    return { status: finding.verdict, finding, artifactDir: outDir, findingPath, evidencePath, screenshots: { a: screenshotA, b: screenshotB } };
+  } finally {
+    await browser.close();
+  }
+}
+
+/**
+ * Exercises incident closure as a separate two-browser case against an identified isolated target.
+ */
+export async function runTwoBrowserClosureCase({
+  targetUrl = null,
+  expectedNonce = null,
+  outDir = join(tmpdir(), `testing-system-closure-${Date.now()}`),
+  pwModuleUrl,
+} = {}) {
+  mkdirSync(outDir, { recursive: true });
+  const runId = `closure-${Date.now()}`;
+  const observedAtIso = new Date().toISOString();
+
+  const browserCheck = await checkPlaywrightAvailability(pwModuleUrl);
+  if (!browserCheck.available) {
+    const finding = assertValidFinding({
+      schemaVersion: 1, findingId: 'f-closure-1', requirementId: 'FR-1.5', requirementVersion: 'v1',
+      scenarioId: 'two-participant-closure-slice', runId, verdict: 'BLOCKED', evidenceRefs: [],
+      ruleId: 'two-participant-closure-v1', policyVersion: 'provisional-v1', observedAt: observedAtIso,
+      uncertainty: [browserCheck.reason], reproduction: 'Two-browser incident closure check',
+    });
+    const findingPath = join(outDir, 'closure-finding.json');
+    writeFileSync(findingPath, JSON.stringify(finding, null, 2), 'utf8');
+    return { status: 'BLOCKED', finding, artifactDir: outDir, findingPath };
+  }
+
+  const targetCheck = targetUrl
+    ? await verifyIsolatedTarget(targetUrl, { expectedNonce })
+    : { ok: false, reason: 'target-url-not-provided' };
+  if (!targetCheck.ok) {
+    const finding = assertValidFinding({
+      schemaVersion: 1, findingId: 'f-closure-1', requirementId: 'FR-1.5', requirementVersion: 'v1',
+      scenarioId: 'two-participant-closure-slice', runId, verdict: 'BLOCKED', evidenceRefs: [],
+      ruleId: 'two-participant-closure-v1', policyVersion: 'provisional-v1', observedAt: observedAtIso,
+      uncertainty: [targetCheck.reason], reproduction: 'Two-browser incident closure check',
+    });
+    const findingPath = join(outDir, 'closure-finding.json');
+    writeFileSync(findingPath, JSON.stringify(finding, null, 2), 'utf8');
+    return { status: 'BLOCKED', finding, artifactDir: outDir, findingPath };
+  }
+
+  const browser = await browserCheck.pw.chromium.launch({ headless: true });
+  try {
+    const ctxA = await browser.newContext();
+    const ctxB = await browser.newContext();
+    const pageA = await ctxA.newPage();
+    const pageB = await ctxB.newPage();
+
+    const created = await (await fetch(`${targetCheck.origin}/v1/incidents`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: 'Closure Slice', ownerName: 'Owner A' }),
+    })).json();
+
+    await joinViaUi(pageA, targetCheck.origin, { incidentId: created.incidentId, inviteToken: created.inviteToken, participantName: 'Crew A' });
+    await joinViaUi(pageB, targetCheck.origin, { incidentId: created.incidentId, inviteToken: created.inviteToken, participantName: 'Crew B' });
+
+    const closeRes = await fetch(`${targetCheck.origin}/v1/incidents/${created.incidentId}/close`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${created.ownerToken}` },
+    });
+    const closedA = await waitQuietly((timeout) => pageA.waitForSelector('[data-join-status="closed"][data-connection="closed"]', { timeout }));
+    const closedB = await waitQuietly((timeout) => pageB.waitForSelector('[data-join-status="closed"][data-connection="closed"]', { timeout }));
+    const postCloseGet = await fetch(`${targetCheck.origin}/v1/incidents/${created.incidentId}`, {
+      headers: { authorization: `Bearer ${created.ownerToken}` },
+    });
+
+    const joinStatusA = await pageA.locator('main.lir-shell').getAttribute('data-join-status');
+    const joinStatusB = await pageB.locator('main.lir-shell').getAttribute('data-join-status');
+    const connStatusA = await pageA.locator('main.lir-shell').getAttribute('data-connection');
+    const connStatusB = await pageB.locator('main.lir-shell').getAttribute('data-connection');
+
+    const sensitive = [created.ownerToken, created.inviteToken, expectedNonce].filter(Boolean);
+    const screenshotA = await captureSafeScreenshot(pageA, join(outDir, 'closure-a.png'), sensitive);
+    const screenshotB = await captureSafeScreenshot(pageB, join(outDir, 'closure-b.png'), sensitive);
+
+    const evidencePath = join(outDir, 'closure-evidence.json');
+    writeFileSync(evidencePath, JSON.stringify(redactValue({
+      closeHttpStatus: closeRes.status,
+      postCloseGetStatus: postCloseGet.status,
+      browserA: { closedA, joinStatus: joinStatusA, connectionStatus: connStatusA },
+      browserB: { closedB, joinStatus: joinStatusB, connectionStatus: connStatusB },
+      screenshots: { a: screenshotA, b: screenshotB },
+    }), null, 2), 'utf8');
+
+    let verdict = 'FAIL';
+    let uncertainty = [];
+    if (joinStatusA === null || joinStatusB === null || connStatusA === null || connStatusB === null) {
+      verdict = 'INCONCLUSIVE';
+      uncertainty = ['missing-closure-dom-observation'];
+    } else if (closeRes.status === 200 && postCloseGet.status === 403 && closedA && closedB) {
+      verdict = 'PASS';
+    } else {
+      uncertainty = ['closure-revocation-not-observed'];
+    }
+
+    const finding = assertValidFinding({
+      schemaVersion: 1, findingId: 'f-closure-1', requirementId: 'FR-1.5', requirementVersion: 'v1',
+      scenarioId: 'two-participant-closure-slice', runId, verdict,
+      evidenceRefs: verdict === 'INCONCLUSIVE' ? [] : ['closure-evidence-1'],
+      ruleId: 'two-participant-closure-v1', policyVersion: 'provisional-v1', observedAt: new Date().toISOString(),
+      uncertainty, reproduction: 'Two-browser incident closure check',
+    });
+    const findingPath = join(outDir, 'closure-finding.json');
     writeFileSync(findingPath, JSON.stringify(finding, null, 2), 'utf8');
     return { status: finding.verdict, finding, artifactDir: outDir, findingPath, evidencePath };
   } finally {

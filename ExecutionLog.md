@@ -227,3 +227,19 @@
 - `runProviderSmokeTest()` (`.env` loaded via `loadLocalEnv`, `maxTokens: 128`, `maxCallsPerProvider: 1`, no external calls):
   - `gemini` (`gemini-3.8-flash`): `timestamp: 2026-12-15T12:00:09.351Z`, `status: BLOCKED`, `elapsedMs: 0`, `usage: null`, `passedLocalValidation: false`, `error: owner-approval-required-for-external-calls`.
   - `groq` (`qwen/qwen3.8-27b`): `timestamp: 2026-12-15T12:00:09.352Z`, `status: BLOCKED`, `elapsedMs: 0`, `usage: null`, `passedLocalValidation: false`, `error: owner-approval-required-for-external-calls`.
+
+### Live Two-Browser Vertical-Slice & Closure Verification (`2026-12-15T17:32:00+05:30`)
+- **Versions:** `Node v25.9.0`, `playwright` (`generator/node_modules/playwright`), `Chromium 160.0.8195.19 (playwright chromium v1259)` installed to `C:\Users\erics\AppData\Local\ms-playwright\chromium-1259`. `flytbase-ahc-swe-qa-hackathon/` untouched.
+- **Commands & Results:**
+  - `cd generator; npx playwright install chromium` → exit `0` (installed into user Playwright cache).
+  - `node -e "...runTwoBrowserSlice & runTwoBrowserClosureCase against createIncidentServer({})..."` → exit `0`:
+    - **Two-browser marker/disconnect/reconnect slice:** **`PASS`** (`uncertainty: []`)
+      - Finding: `C:\Users\erics\AppData\Local\Temp\testing-system-slice-1797336106126\finding.json`
+      - Evidence: `C:\Users\erics\AppData\Local\Temp\testing-system-slice-1797336106126\evidence.json` (`browserEvidenceA.latestSeq: 4`, `browserEvidenceB.offlineConnectionStatus: "reconnecting"`, `offlineFreshnessStates: ["disconnected", ...]`, `reconnected: true`, `staleDisplayedAsLive: false`)
+      - Token-checked screenshots: `browser-a.png`, `browser-b.png` in same folder.
+    - **Two-browser closure case:** **`PASS`** (`uncertainty: []`)
+      - Finding: `C:\Users\erics\AppData\Local\Temp\testing-system-closure-1797336107630\closure-finding.json`
+      - Evidence: `C:\Users\erics\AppData\Local\Temp\testing-system-closure-1797336107630\closure-evidence.json` (`closeHttpStatus: 200`, `postCloseGetStatus: 403`, `browserA/B: joinStatus="closed", connectionStatus="closed"`)
+  - `cd incident-web; npm test` → exit `0`, **3/3 passed** (`229.2056 ms`).
+  - `cd testing-system; npm test` → exit `0`, **43/43 passed** (`498.0914 ms`).
+- **Remaining gaps:** Does **not** establish accessibility compliance, geospatial map accuracy, video frame progress (`T4.4`), or real-world readiness. `WP-1.1` junction/filesystem gates, `FR-1.5` vs `FR-5.2` post-closure policy, live external Gemini/Groq smoke (`BLOCKED`), and OS-enforced blind evaluation (`BLOCKED`) remain open.

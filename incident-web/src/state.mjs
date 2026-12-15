@@ -98,7 +98,7 @@ export function renderParticipantView(state, nowUtcMs = Date.now()) {
   <section class="lir-join">
     <form id="join-form">
       <input name="incidentId" placeholder="Incident ID" value="${escapeHtml(state.incidentId || '')}" />
-      <input name="inviteToken" placeholder="Invite Token" />
+      <input name="inviteToken" type="password" placeholder="Invite Token" />
       <input name="participantName" placeholder="Your Name" />
       <button type="submit" ${joinDisabled}>Join Incident</button>
     </form>
