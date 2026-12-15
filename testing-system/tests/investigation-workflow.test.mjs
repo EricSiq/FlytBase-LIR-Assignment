@@ -37,7 +37,8 @@ test('scoped investigation workflow reports separate Gemini and Groq provider co
     provider: 'gemini',
     approvedForExternalCalls: true,
     env: { GEMINI_API_KEY: 'gem-secret-wf' },
-    fetchImpl: async () => {
+    fetchImpl: async (_url, init) => {
+      assert.doesNotMatch(init.body, /defect|stale-as-live|replay-regression/i);
       gemIdx += 1;
       if (gemIdx === 1) {
         return {

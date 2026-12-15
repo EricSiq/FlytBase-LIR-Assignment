@@ -6,7 +6,7 @@ import { redactValue } from './artifact-store.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WORKER_PATH = join(HERE, 'investigator-worker.mjs');
 const DEFECT_TERMS_RE = /\b(defect|bug|fault|stale-as-live|replay-regression|injected)\b/gi;
-const PATH_RE = /([A-Za-z]:\\[^\s"']+|\/(?:Users|home|tmp|var|etc|app)[^\s"']*)/g;
+const PATH_RE = /([A-Za-z]:[\\/][^\s"']+|file:\/\/\/[^\s"']+|\/(?:Users|home|tmp|var|etc|app)[^\s"']*)/g;
 
 function encodeVariants(canary) {
   return [
@@ -94,6 +94,12 @@ export function runIsolatedInvestigatorProcess({ blindedInput, canaries = [], ti
 
     child.stdout.on('data', (chunk) => {
       if (stdout.length < 32768) stdout += chunk.toString('utf8');
+    });
+    child.on('error', () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ blindEvaluationStatus: 'BLOCKED', reason: 'investigator-spawn-error', workerResult: null });
     });
     child.on('close', (code) => {
       if (settled) return;

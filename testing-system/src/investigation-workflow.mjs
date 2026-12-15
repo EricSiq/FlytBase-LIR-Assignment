@@ -1,4 +1,5 @@
 import { createRunArtifactStore, redactValue } from './artifact-store.mjs';
+import { blindForInvestigator } from './blind-boundary.mjs';
 import { createScopedController } from './controller.mjs';
 import { createGeminiAdapter } from './gemini-adapter.mjs';
 import { createGroqAdapter } from './groq-adapter.mjs';
@@ -96,7 +97,7 @@ export async function runScopedInvestigationWorkflow({
     agreesWithDeterministic: 0,
   };
 
-  for (const c of cases) {
+  for (const [idx, c] of cases.entries()) {
     const store = artifactRootDir
       ? createRunArtifactStore({ rootDir: artifactRootDir, runId: c.runId, configSummary: { provider, caseId: c.caseId } })
       : null;
@@ -163,12 +164,17 @@ export async function runScopedInvestigationWorkflow({
     } else {
       const adapter = selectExplicitAdapter({ provider, model, env, maxTokens, timeoutMs, fetchImpl });
       const runner = createModelRunner({ adapter, timeoutMs, maxTraceEntries: 4 });
-      const prompt = redactValue({
-        evidenceId: c.evidenceId,
+      const aliasRunId = `case-${idx + 1}`;
+      const aliasEvidenceId = `ev-${idx + 1}`;
+      const prompt = blindForInvestigator({
+        caseId: aliasRunId,
+        evidenceId: aliasEvidenceId,
         observation: obsRes.ok ? obsRes.data : null,
-        instruction: `Return JSON with verdict (PASS|FAIL|INCONCLUSIVE|BLOCKED), summary, evidenceRefs (including "${c.evidenceId}"), and uncertainty.`,
+        instruction: `Return JSON with verdict (PASS|FAIL|INCONCLUSIVE|BLOCKED), summary, evidenceRefs (including "${aliasEvidenceId}"), and uncertainty.`,
+      }, {
+        idAliases: { [c.runId]: aliasRunId, [c.caseId]: aliasRunId, [c.evidenceId]: aliasEvidenceId },
       });
-      const res = await runner.run({ runId: c.runId, prompt, controller: ctrl });
+      const res = await runner.run({ runId: aliasRunId, prompt, controller: ctrl });
       const trace = runner.getTraces()[0] ?? null;
 
       if (res.status === 'BLOCKED') {
@@ -218,7 +224,7 @@ export async function runScopedInvestigationWorkflow({
     schemaVersion: 1,
     provider: provider || 'unconfigured',
     blindEvaluationStatus: 'BLOCKED',
-    blindEvaluationReason: 'separate-process-blind-boundary-and-leakage-tests-not-implemented',
+    blindEvaluationReason: 'os-level-process-sandbox-unavailable',
     deterministicCounts: detCounts,
     providerCounts: provCounts,
     caseResults,

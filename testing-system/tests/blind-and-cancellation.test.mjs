@@ -19,6 +19,8 @@ test('blindForInvestigator and scanForLeakage scrub direct, nested, and encoded 
     evidenceId: 'ev-defect-1',
     defectMode: 'stale-as-live',
     path: 'C:\\Users\\erics\\Downloads\\FlytBase\\secret.json',
+    fwdPath: 'C:/Users/erics/Downloads/FlytBase/secret.json',
+    fileUrl: 'file:///C:/Users/erics/Downloads/FlytBase/secret.json',
     nested: {
       raw: canary,
       b64: Buffer.from(canary, 'utf8').toString('base64'),
@@ -38,6 +40,8 @@ test('blindForInvestigator and scanForLeakage scrub direct, nested, and encoded 
   assert.equal(blinded.evidenceId, 'obs-1');
   assert.equal(blinded.defectMode, undefined);
   assert.equal(blinded.path, '[PATH]');
+  assert.equal(blinded.fwdPath, '[PATH]');
+  assert.equal(blinded.fileUrl, '[PATH]');
   assert.equal(JSON.stringify(blinded).includes('stale-as-live'), false);
 });
 
