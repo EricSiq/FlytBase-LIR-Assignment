@@ -64,7 +64,7 @@ export function createIncidentServer(rawEnv = process.env) {
   const config = loadConfig(rawEnv);
   const targetNonce = rawEnv.INCIDENT_TARGET_NONCE || randomBytes(16).toString('hex');
   const store = createIncidentStore(config.dataDir, config.testRoot);
-  const manager = createIncidentManager(store);
+  const manager = createIncidentManager(store, { defectMode: rawEnv.INCIDENT_TEST_DEFECT || null });
   let ready = false;
   let boundPort = null;
 

@@ -249,3 +249,13 @@ The coding agent proposes and records its rationale and actual evidence. The orc
 - **Decision and scope:** Added `evaluateHealthyDefectPair()` in `testing-system/src/blinded-evaluation.mjs` integrating real Chromium `runTwoBrowserSlice()` evidence with `evaluateSliceOracleCase()`, `blindForInvestigator()`, `runIsolatedInvestigatorProcess()`, `runModelDirectedLoop()`, and `createRunArtifactStore().finalize()` so findings are locked into `manifest.json` before comparison with `privateBugRecord`. Mutating handlers remain disabled in-process (`allowMutatingInProcess: false`), and `blindEvaluationStatus` stays `BLOCKED` (`os-level-process-sandbox-unavailable`).
 - **Independent orchestrator review:** PENDING.
 - **Supersedes / superseded by:** None.
+
+
+### AID-20261215-013 — Independently switchable synthetic defect (`suppress-marker-for-part-3`) (`T6.1`)
+
+- **Date / author / role:** `2026-12-15T17:39:00+05:30` / Implementation Agent (`Gemini 4 Hydrogen` role)
+- **Task / requirements / design references:** `T6.1`, `T6.2`, `FR-4.3`
+- **Status / implementation status / verification outcome:** `ACCEPTED (provisional)` / `IMPLEMENTED` / `PASS` (13/13 `incident-service`, 45/45 `testing-system`; live Chromium pair `PASS` vs `FAIL`)
+- **Decision and scope:** Added `INCIDENT_TEST_DEFECT=suppress-marker-for-part-3` inside `incident-service/src/{server,incidents}.mjs` only (isolated-test mode; never exposed on `/healthz`, `/readyz`, `safeConfigSummary`, or API responses). `runTwoBrowserSlice()` runs unmodified against both servers and detects the missing marker in Browser B (`FAIL`, `marker-missing-in-browser-B`).
+- **Independent orchestrator review:** PENDING.
+- **Supersedes / superseded by:** None.

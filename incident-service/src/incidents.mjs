@@ -70,7 +70,7 @@ function computeParticipantFreshness(participant, nowUtcMs) {
 /**
  * Manages isolated incident lifecycle, durable ordered events, deduplication, and reconnect reconciliation.
  */
-export function createIncidentManager(store) {
+export function createIncidentManager(store, { defectMode = null } = {}) {
   const subscribers = new Map(); // incidentId -> Set<{ res, role, participantId }>
   let cachedState = null;
   const dedupIndex = new Map(); // incidentId -> Map<dedupKey, event>
@@ -99,10 +99,22 @@ export function createIncidentManager(store) {
     return set;
   }
 
+  function isMarkerSuppressedFor(incident, participantId, eventId) {
+    if (defectMode !== 'suppress-marker-for-part-3' || participantId !== 'part-3') return false;
+    return (incident?.markers?.length ?? 0) > 1 && eventId !== incident.markers[0]?.eventId;
+  }
+
+  function visibleMarkersFor(incident, participantId) {
+    if (defectMode !== 'suppress-marker-for-part-3' || participantId !== 'part-3') return incident.markers;
+    return incident.markers.slice(0, 1);
+  }
+
   function broadcast(incidentId, eventName, data, seq) {
     const idLine = Number.isInteger(seq) ? `id: ${seq}\n` : '';
     const payload = `${idLine}event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+    const inc = getState().incidents[incidentId];
     for (const sub of getSubscribers(incidentId)) {
+      if (eventName === 'marker_added' && isMarkerSuppressedFor(inc, sub.participantId, data?.eventId)) continue;
       if (!sub.res.writableEnded) sub.res.write(payload);
     }
   }
@@ -528,6 +540,7 @@ export function createIncidentManager(store) {
 
     if (sinceSeq !== null) {
       for (const ev of (auth.incident.events ?? []).filter((e) => e.seq > sinceSeq)) {
+        if (ev.kind === 'marker_added' && isMarkerSuppressedFor(auth.incident, auth.session.participantId, ev.payload?.eventId)) continue;
         res.write(`id: ${ev.seq}\nevent: ${ev.kind}\ndata: ${JSON.stringify(ev.kind === 'marker_added' ? { ...ev.payload, seq: ev.seq } : ev)}\n\n`);
       }
     }
@@ -538,7 +551,7 @@ export function createIncidentManager(store) {
       status: auth.incident.status,
       latestSeq: auth.incident.nextSeq ?? 0,
       participants: auth.incident.participants.map((p) => ({ ...p, freshness: computeParticipantFreshness(p, now) })),
-      markers: auth.incident.markers,
+      markers: visibleMarkersFor(auth.incident, auth.session.participantId),
     })}\n\n`);
 
     req.on('close', () => set.delete(sub));

@@ -257,3 +257,12 @@
   - `cd testing-system; npm test` → exit `0`, **44/44 passed** (`1519.8171 ms`).
   - Live `runTwoBrowserSlice` (`PASS`): `C:\Users\erics\AppData\Local\Temp\testing-system-slice-1797336427040\{finding.json,evidence.json}`
   - Live `runTwoBrowserClosureCase` (`PASS`): `C:\Users\erics\AppData\Local\Temp\testing-system-closure-1797336428163\{closure-finding.json,closure-evidence.json}`
+
+### Live Matched Healthy vs Switchable-Defect Pair (`2026-12-15T17:38:41+05:30`)
+- **Defect switch (service-only, never exposed to tester):** `INCIDENT_TEST_DEFECT=suppress-marker-for-part-3` in `incident-service/src/{server,incidents}.mjs` suppresses 2nd+ markers for `part-3` (`Crew B`) on SSE & catch-up while keeping service `events[]` and `part-2` (`Crew A`) intact.
+- **Commands & Results:**
+  - `cd incident-service; npm test` → exit `0`, **13/13 passed** (`483.9049 ms`).
+  - `cd testing-system; npm test` → exit `0`, **45/45 passed** (`7918.9977 ms`).
+  - Live `runTwoBrowserSlice()` against healthy `createIncidentServer({})` → **`PASS`**, `C:\Users\erics\AppData\Local\Temp\testing-system-slice-1797336514399\{finding.json,evidence.json}`.
+  - Live `runTwoBrowserSlice()` against defect `createIncidentServer({ INCIDENT_TEST_DEFECT: 'suppress-marker-for-part-3' })` → **`FAIL`** (`uncertainty: ["marker-missing-in-browser-B"]`), `C:\Users\erics\AppData\Local\Temp\testing-system-slice-1797336515309\{finding.json,evidence.json}`.
+- **Remaining uncertainty:** `blindEvaluationStatus` remains **`BLOCKED`** (`os-level-process-sandbox-unavailable`); live external Gemini/Groq calls remain **`BLOCKED`** (`owner-approval-required-for-external-calls`).

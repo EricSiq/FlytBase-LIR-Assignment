@@ -108,3 +108,45 @@ test('evaluateHealthyDefectPair integrates real Chromium browser evidence, locks
     rmSync(outDir, { recursive: true, force: true });
   }
 });
+
+test('matched live healthy and switchable-defect servers produce PASS and FAIL without exposing defect switch to tester', async (t) => {
+  const outDir = mkdtempSync(join(tmpdir(), 'matched-live-pair-'));
+  const healthySrv = createIncidentServer({});
+  const defectSrv = createIncidentServer({ INCIDENT_TEST_DEFECT: 'suppress-marker-for-part-3' });
+  try {
+    const hAddr = await healthySrv.start();
+    const dAddr = await defectSrv.start();
+
+    const hHealth = await (await fetch(`http://${hAddr.host}:${hAddr.port}/healthz`)).text();
+    const dHealth = await (await fetch(`http://${dAddr.host}:${dAddr.port}/healthz`)).text();
+    assert.equal(dHealth.includes('suppress-marker'), false);
+    assert.equal(hHealth.includes('defect'), false);
+
+    const healthyRes = await runTwoBrowserSlice({
+      targetUrl: `http://${hAddr.host}:${hAddr.port}`,
+      expectedNonce: healthySrv.targetNonce,
+      outDir: join(outDir, 'healthy'),
+    });
+    if (healthyRes.status === 'BLOCKED') {
+      t.skip(`live-browser-blocked:${healthyRes.finding.uncertainty.join(',')}`);
+      return;
+    }
+    const defectRes = await runTwoBrowserSlice({
+      targetUrl: `http://${dAddr.host}:${dAddr.port}`,
+      expectedNonce: defectSrv.targetNonce,
+      outDir: join(outDir, 'defect'),
+    });
+
+    assert.equal(healthyRes.status, 'PASS');
+    assert.equal(defectRes.status, 'FAIL');
+    assert.ok(defectRes.finding.uncertainty.includes('marker-missing-in-browser-B'));
+    assert.equal(existsSync(defectRes.evidencePath), true);
+    const defectEv = JSON.parse(readFileSync(defectRes.evidencePath, 'utf8'));
+    assert.equal(defectEv.browserEvidenceA.visibleMarkerIds.includes(defectEv.expectedMarkerId), true);
+    assert.equal(defectEv.browserEvidenceB.visibleMarkerIds.includes(defectEv.expectedMarkerId), false);
+  } finally {
+    await healthySrv.close();
+    await defectSrv.close();
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
