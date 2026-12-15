@@ -243,3 +243,9 @@
   - `cd incident-web; npm test` → exit `0`, **3/3 passed** (`229.2056 ms`).
   - `cd testing-system; npm test` → exit `0`, **43/43 passed** (`498.0914 ms`).
 - **Remaining gaps:** Does **not** establish accessibility compliance, geospatial map accuracy, video frame progress (`T4.4`), or real-world readiness. `WP-1.1` junction/filesystem gates, `FR-1.5` vs `FR-5.2` post-closure policy, live external Gemini/Groq smoke (`BLOCKED`), and OS-enforced blind evaluation (`BLOCKED`) remain open.
+
+### Integrated Browser + Blinded Healthy/Defect Pair & Full-Suite Run (`2026-12-15T17:33:10.5516813+05:30`)
+- `cd shared-contracts; npm test` → exit `0`, **5/5 passed** (`134.8209 ms`).
+- `cd incident-service; npm test` → exit `0`, **13/13 passed** (`1016.5387 ms`; junction check returns early on `EPERM`/`EACCES`).
+- `cd incident-web; npm test` → exit `0`, **3/3 passed** (`309.0154 ms`).
+- `cd testing-system; npm test` → exit `0`, **44/44 passed** (`1661.2143 ms`; includes live Chromium `runTwoBrowserSlice` -> `evaluateHealthyDefectPair` locking findings into `manifest.json` before private bug-record comparison, with `blindEvaluationStatus: BLOCKED` due to `os-level-process-sandbox-unavailable`, and live external provider calls `BLOCKED` pending owner approval).

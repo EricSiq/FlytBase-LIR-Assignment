@@ -239,3 +239,13 @@ The coding agent proposes and records its rationale and actual evidence. The orc
 - **Risks, limitations and follow-up owner:** Live external provider smoke tests require explicit owner approval; live two-browser DOM verification requires Chromium; true blind evaluation requires OS-level sandbox/user isolation (`T5.3`); `WP-1.1` junction/filesystem security gates and `FR-1.5` vs `FR-5.2` post-closure policy remain open.
 - **Independent orchestrator review:** PENDING.
 - **Supersedes / superseded by:** None.
+
+
+### AID-20261215-012 — Integrated browser + blinded healthy/defect pair evaluation (`WP-5.3`, `T6.2`)
+
+- **Date / author / role:** `2026-12-15T17:33:30+05:30` / Implementation Agent (`Gemini 4 Hydrogen` role)
+- **Task / requirements / design references:** `T5.3`, `T5.5`, `T6.2`, `T6.2a`
+- **Status / implementation status / verification outcome:** `ACCEPTED (provisional)` / `IMPLEMENTED` / `PASS` (65/65 tests across 4 packages; blind evaluation & live external providers remain `BLOCKED`)
+- **Decision and scope:** Added `evaluateHealthyDefectPair()` in `testing-system/src/blinded-evaluation.mjs` integrating real Chromium `runTwoBrowserSlice()` evidence with `evaluateSliceOracleCase()`, `blindForInvestigator()`, `runIsolatedInvestigatorProcess()`, `runModelDirectedLoop()`, and `createRunArtifactStore().finalize()` so findings are locked into `manifest.json` before comparison with `privateBugRecord`. Mutating handlers remain disabled in-process (`allowMutatingInProcess: false`), and `blindEvaluationStatus` stays `BLOCKED` (`os-level-process-sandbox-unavailable`).
+- **Independent orchestrator review:** PENDING.
+- **Supersedes / superseded by:** None.
