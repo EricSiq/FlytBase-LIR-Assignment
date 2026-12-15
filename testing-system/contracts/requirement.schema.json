@@ -5,11 +5,11 @@
   "additionalProperties": false,
   "required": ["id", "version", "userIntent", "invariant", "checkId", "requiredEvidence", "unknownConditions", "policyVersion"],
   "properties": {
-    "id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,80}$" },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,80}$(?![\\s\\S])" },
     "version": { "type": "string", "minLength": 1, "maxLength": 40 },
     "userIntent": { "type": "string", "minLength": 1, "maxLength": 1000 },
     "invariant": { "type": "string", "minLength": 1, "maxLength": 1000 },
-    "checkId": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,80}$" },
+    "checkId": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,80}$(?![\\s\\S])" },
     "requiredEvidence": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 100 } },
     "unknownConditions": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 500 } },
     "policyVersion": { "type": "string", "minLength": 1, "maxLength": 40 }

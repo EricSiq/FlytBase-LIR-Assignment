@@ -69,7 +69,7 @@ export function runKillableToolProcess({ scriptPath, input = {}, timeoutMs = 500
   });
 }
 
-const ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
+const ID_RE = /^[A-Za-z0-9._-]{1,80}$(?![\s\S])/;
 export const ALLOWED_OBSERVATION_TYPES = Object.freeze(['connection', 'selected-drone', 'freshness', 'position']);
 const OBSERVATION_TYPES = new Set(ALLOWED_OBSERVATION_TYPES);
 
@@ -113,8 +113,8 @@ export function validateToolCall(toolName, args) {
     }
   }
   if (toolName === 'read_redacted_window') {
-    if (!Number.isInteger(args.fromUtcMs) || args.fromUtcMs < 0
-      || !Number.isInteger(args.toUtcMs) || args.toUtcMs < 0) {
+    if (!Number.isSafeInteger(args.fromUtcMs) || args.fromUtcMs < 0
+      || !Number.isSafeInteger(args.toUtcMs) || args.toUtcMs < 0) {
       return { ok: false, error: 'invalid-window-bounds' };
     }
   }

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:incident-product:evidence-envelope:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "eventId",
+    "incidentId",
+    "runId",
+    "producerId",
+    "sourceType",
+    "eventType",
+    "sourceUtcMs",
+    "observedUtcMs",
+    "clockDomain",
+    "clockUncertaintyMs",
+    "sequence",
+    "sequenceScope",
+    "classification",
+    "retentionClass",
+    "evidenceRefs",
+    "traceId",
+    "payloadDigest",
+    "uncertainty"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "eventId": { "type": "string", "pattern": "^(?!\\.$)(?!.*\\.\\.)[A-Za-z0-9._-]{1,64}$(?![\\s\\S])" },
+    "incidentId": { "type": "string", "pattern": "^(?!\\.$)(?!.*\\.\\.)[A-Za-z0-9._-]{1,64}$(?![\\s\\S])" },
+    "runId": { "type": "string", "pattern": "^(?!\\.$)(?!.*\\.\\.)[A-Za-z0-9._-]{1,64}$(?![\\s\\S])" },
+    "producerId": { "type": "string", "pattern": "^(?!\\.$)(?!.*\\.\\.)[A-Za-z0-9._-]{1,64}$(?![\\s\\S])" },
+    "sourceType": { "enum": ["synthetic", "recorded", "live"] },
+    "eventType": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "sourceUtcMs": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
+    "observedUtcMs": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "clockDomain": { "enum": ["utc-wall", "relative-replay", "unknown"] },
+    "clockUncertaintyMs": { "type": ["number", "null"], "minimum": 0 },
+    "sequence": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
+    "sequenceScope": { "enum": ["per-device-topic", "per-incident", "unknown"] },
+    "classification": { "enum": ["public-incident", "redacted-telemetry", "restricted-audit"] },
+    "retentionClass": { "enum": ["ephemeral-demo", "run-evidence", "audit-retained"] },
+    "evidenceRefs": {
+      "type": "array",
+      "maxItems": 50,
+      "items": { "type": "string", "pattern": "^(?!\\.$)(?!.*\\.\\.)[A-Za-z0-9._-]{1,64}$(?![\\s\\S])" }
+    },
+    "traceId": { "type": ["string", "null"], "pattern": "^[a-f0-9]{32}$(?![\\s\\S])" },
+    "payloadDigest": { "type": "string", "pattern": "^[a-f0-9]{64}$(?![\\s\\S])" },
+    "uncertainty": { "type": ["string", "null"], "maxLength": 500 }
+  },
+  "allOf": [{ "if": { "properties": { "clockDomain": { "const": "utc-wall" } } }, "then": { "properties": { "sourceUtcMs": { "type": "integer" } } } }]
+}

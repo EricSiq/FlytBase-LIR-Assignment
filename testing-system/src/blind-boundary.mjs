@@ -135,3 +135,41 @@ export function runIsolatedInvestigatorProcess({ blindedInput, canaries = [], ti
     child.stdin.end(JSON.stringify(blindedInput ?? {}));
   });
 }
+
+/**
+ * Checks whether the current runtime provides an OS-enforced blind boundary
+ * (distinct investigator OS/container identity + network restriction).
+ * Never claims isolation from Node --permission alone.
+ */
+export function verifyDeployedBoundaryIsolation({
+  flags = process.allowedNodeEnvironmentFlags,
+  distinctOsUid = false,
+  containerIsolated = false,
+} = {}) {
+  const hasNetworkFlag = Boolean(flags?.has?.('--allow-net'));
+  if (!hasNetworkFlag) {
+    return {
+      blindEvaluationStatus: 'BLOCKED',
+      reason: 'node-network-permission-unavailable',
+      hasNetworkFlag,
+      distinctOsUid: Boolean(distinctOsUid),
+      containerIsolated: Boolean(containerIsolated),
+    };
+  }
+  if (!distinctOsUid && !containerIsolated) {
+    return {
+      blindEvaluationStatus: 'BLOCKED',
+      reason: 'os-level-process-sandbox-unavailable',
+      hasNetworkFlag,
+      distinctOsUid: false,
+      containerIsolated: false,
+    };
+  }
+  return {
+    blindEvaluationStatus: 'BLOCKED',
+    reason: 'boundary-claims-not-independently-verified',
+    hasNetworkFlag,
+    distinctOsUid: Boolean(distinctOsUid),
+    containerIsolated: Boolean(containerIsolated),
+  };
+}

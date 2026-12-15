@@ -20,6 +20,8 @@ Build an isolated incident-response product and a product-aware testing system t
 | **P1: required when applicable** | Necessary to claim a specific capability or complete an assignment requirement outside the first vertical slice | Actual video verification, comprehensive history/review, accessibility and mobile coverage, broader scenario matrix, product-level security checks. Track incomplete assignment requirements explicitly. |
 | **P2: optional** | Enhancement that must not delay P0/P1 or be represented as complete | Lightweight decision-model triage, automated multi-model routing, native apps, global deployment, advanced analytics, ML training, semantic search and rich presentation polish. |
 
+**Historical baseline (superseded):** The following paragraph describes an earlier planning checkpoint, not the current implementation. Consult [HANDOFF_CONTEXT.md](HANDOFF_CONTEXT.md), current code and [ExecutionLog.md](ExecutionLog.md) for present scope and evidence.
+
 Current evidence, checked 15 December 2026: `generator/` has a standalone instrumented runtime and research data; its v4 derivative remains **INCONCLUSIVE** for dataset certification. `testing-system/` exists in this workspace with draft schemas and fixture-level checks, not an implemented controller, enforced budgets, live browser integration or security sandbox. The incident application and independently verified product workflows are not established by those assets. Reinspect the workspace before implementing; these files may be absent in a different checkout. If so, create the contracts from the design instead of treating their absence as a product failure.
 
 ## 3. Responsibilities and working protocol

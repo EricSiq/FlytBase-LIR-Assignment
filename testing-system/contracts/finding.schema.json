@@ -12,7 +12,7 @@
     "scenarioId": { "type": "string", "minLength": 1, "maxLength": 80 },
     "runId": { "type": "string", "minLength": 1, "maxLength": 80 },
     "verdict": { "enum": ["PASS", "FAIL", "INCONCLUSIVE", "BLOCKED"] },
-    "evidenceRefs": { "type": "array", "maxItems": 100, "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,100}$" } },
+    "evidenceRefs": { "type": "array", "maxItems": 100, "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,100}$(?![\\s\\S])" } },
     "ruleId": { "type": "string", "minLength": 1, "maxLength": 80 },
     "policyVersion": { "type": "string", "minLength": 1, "maxLength": 40 },
     "observedAt": { "type": "string", "format": "date-time" },
@@ -26,7 +26,7 @@
             "provider": { "type": "string", "maxLength": 100 },
             "model": { "type": "string", "maxLength": 150 },
             "promptTemplateVersion": { "type": "string", "maxLength": 80 },
-            "traceRefs": { "type": "array", "maxItems": 50, "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,100}$" } },
+            "traceRefs": { "type": "array", "maxItems": 50, "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,100}$(?![\\s\\S])" } },
             "redaction": { "type": "string", "maxLength": 500 }
           }
         }

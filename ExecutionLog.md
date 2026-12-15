@@ -725,3 +725,100 @@
 - Added rollback of in-memory incident, deduplication and join-retry state when persistence fails, returning 503; a retried join after restart no longer returns success with a missing token. Unexpected HTTP errors are sanitized. The local JSON store still has scalability and filesystem-race limitations.
 - The stale-reconnect scenario now reports INCONCLUSIVE without a measured clock bound; earlier conclusive claims are superseded. The deliberate stale fault was updated to alter both timestamps so it continues to simulate source-time corruption. Refreshed the two-page PDF and checked page 2 visually.
 - Latest sandbox: contracts 7/7; service 27 pass/1 skipped junction; UI 16/16; testing-system 75 pass/13 browser skips. Afterward host Chromium/evaluation focused tests passed 21/21 with no skips; the two controlled marker and position pairs returned expected PASS/FAIL and the offline model evidence hashes verified. Revised changes are uncommitted and not run on GitHub.
+
+## New-session context
+
+- Added [HANDOFF_CONTEXT.md](HANDOFF_CONTEXT.md) as a concise navigation and continuity note. Check the live working tree, deliverables and current verification before acting; historical entries above describe their own point in time. No tests were run for this documentation-only update.
+- Expanded the handoff with the protected-reference boundary, interface preferences, quick-join and preset behavior, and the separation between generator faults and the incident dashboard. Marked the task plan's original baseline as superseded to prevent it being confused with current implementation status. Documentation only; no tests run.
+
+
+## 2026-12-16T04:15+05:30 — P0 baseline verification, contract audit, compatibility design & opt-in envelope v2
+
+- **Baseline verification (Windows, Node `v25.9.0`, Python `3.11.15`, Docker `29.7.2`):**
+  - `cd shared-contracts; npm test` → exit `0`, `7/7` passed (`104.94 ms`).
+  - `cd incident-service; npm test` → exit `0`, `28/28` passed (`3653.96 ms`).
+  - `cd incident-web; npm test` → exit `0`, `19/19` passed (`230.66 ms`).
+  - `cd testing-system; npm test` → exit `0`, `90/90` passed (`22994.50 ms`).
+  - `cd generator; npm test` → exit `0`, `51/51` passed (`23993.20 ms`).
+- **Contract audit & threat model:** Documented concrete schema-vs-runtime gaps (`telemetry.v1` vs `normalizeTelemetry` & `drone-source.mjs`, `freshness.v1` omitting `unknown`, `artifact-store.mjs` 64-char `runId` limit vs 80-char IDs, `tools.v1.json` stale `proposed-not-implemented` status), compatibility/rollback rules, and P0 threat model + roles in [P0_BASELINE_AND_CONTRACTS.md](P0_BASELINE_AND_CONTRACTS.md).
+- **Implemented P0 changes (v1 preserved unchanged):**
+  - Added [shared-contracts/schemas/telemetry-envelope.v2.schema.json](shared-contracts/schemas/telemetry-envelope.v2.schema.json) and [shared-contracts/src/envelope.mjs](shared-contracts/src/envelope.mjs) (`validateTelemetryEnvelopeV2`, `adaptTelemetryV1ToEnvelopeV2`, `downgradeEnvelopeV2ToTelemetryV1`, `computeCrossClockFreshness`, `isValidOpaqueId`, `generateOpaqueId`).
+  - Reconciled [testing-system/contracts/tools.v1.json](testing-system/contracts/tools.v1.json) `"status"` to `"implemented-v1"`.
+  - Added [shared-contracts/tests/p0-envelope.test.mjs](shared-contracts/tests/p0-envelope.test.mjs) and [testing-system/tests/p0-contract-reconcile.test.mjs](testing-system/tests/p0-contract-reconcile.test.mjs).
+- **Post-edit test results:**
+  - `cd shared-contracts; node --test tests/p0-envelope.test.mjs` → exit `0`, `6/6` passed (`112.69 ms`); `npm test` → exit `0`, `13/13` passed (`115.15 ms`).
+  - `cd incident-service; npm test` → exit `0`, `28/28` passed (`3677.44 ms`).
+  - `cd incident-web; npm test` → exit `0`, `19/19` passed (`222.85 ms`).
+  - `cd testing-system; node --test tests/p0-contract-reconcile.test.mjs` → exit `0`, `2/2` passed (`114.19 ms`); `npm test` → exit `0`, `92/92` passed (`19262.96 ms`).
+- **Remaining limits:** P0 gate awaits human/independent review of [P0_BASELINE_AND_CONTRACTS.md](P0_BASELINE_AND_CONTRACTS.md) and named role assignments; `T5.3` remains `BLOCKED`, `T4.3` tolerances `UNAPPROVED`, `FR-1.5` vs `FR-5.2` `UNDECIDED`, and `campaign-42-v4` `INCONCLUSIVE`. Protected `flytbase-ahc-swe-qa-hackathon/` untouched.
+
+
+## P0 contract audit corrections — 16 December 2026
+
+- Preserved v1 UTC timestamps on adaptation and reject v2 downgrade from non-UTC clock domains; tightened closed position validation, path-like ID rejection, fixed-prefix generation, and schema clock and safe-integer constraints. Corrected tools contract status to partial; handlers do not prove every controller requirement.
+- Checks: `npm --prefix shared-contracts test` 13 passed, 0 failed/skipped; `node --test testing-system/tests/p0-contract-reconcile.test.mjs` 2 passed, 0 failed/skipped. No hosted calls; no blind isolation or full schema equivalence claim.
+
+
+## P0 schema/runtime differential verification — 16 December 2026
+
+- Compared v2 telemetry and all seven tool argument schemas against runtime validation using Python `jsonschema` and Node on shared JSON cases. Fixed Unicode length semantics, trailing-newline IDs and unsafe tool timestamps; v1 downgrade rejects unrepresentable Unicode values without loss.
+- `python testing-system/tests/p0-schema-equivalence.py`: 181 envelope and 209 tool cases passed. `npm --prefix shared-contracts test`: 13 passed, zero failed/skipped. Contextual authorization and unrelated legacy schemas are outside this differential corpus.
+Post-change host testing-system suite: 92 passed, 0 failed/skipped; no hosted model calls.
+
+
+## Legacy P0 contract audit — 16 December 2026
+
+- Fixed marker geometry closure, safe timestamp schema limits, ID end anchors, Unicode length handling and invalid finding dates; retained intentional permissive telemetry normalization. Differential corpus: 577 legacy cases plus 181 v2 and 209 tool cases.
+- Host suites: shared 13/13, service 28/28, web 19/19, testing-system 92/92, all zero skipped; new regression separately 1/1. Date-time leap seconds remain outside the runtime subset and full RFC 3339 equivalence is not claimed. No hosted calls.
+
+
+## 2026-12-16T04:35+05:30 — P1 evidence envelope, finding v2, artifact integrity/retrieval & isolation gate check
+
+- **Environment & Docker check:** Windows, Node `v25.9.0`, Python `3.11.15`, Docker `29.7.2` client (`docker info` exited `1`: Docker Desktop Linux engine pipe unavailable). `flytbase-ahc-swe-qa-hackathon/` untouched.
+- **Implemented P1 changes (preserving v1 contracts):**
+  - Added [shared-contracts/schemas/evidence-envelope.v1.schema.json](shared-contracts/schemas/evidence-envelope.v1.schema.json) and [shared-contracts/src/evidence-envelope.mjs](shared-contracts/src/evidence-envelope.mjs) (`createEvidenceEnvelopeV1`, `validateEvidenceEnvelopeV1`, `computePayloadDigest`), carrying provenance, `sourceType`, `clockDomain`, `clockUncertaintyMs`, `sequenceScope`, `classification`, `retentionClass`, `traceId`, `evidenceRefs`, and `payloadDigest` without embedding raw sensitive payloads.
+  - Added [testing-system/contracts/finding.v2.schema.json](testing-system/contracts/finding.v2.schema.json) and `validateFindingV2`, `assertValidFindingV2`, `upgradeFindingV1ToV2` (clones input), and `downgradeFindingV2ToV1` in [testing-system/src/validate.mjs](testing-system/src/validate.mjs) for `conflictingEvidenceRefs`, `missingEvidence`, `toolHistory`, and XAI `modelTrace` fields.
+  - Extended [testing-system/src/artifact-store.mjs](testing-system/src/artifact-store.mjs): `redactValue` now scrubs nested API-key/JWT string patterns (`gsk_`, `sk_`, `ghp_`, `xox..._`, `AIza...`, `eyJ...`) while preserving `Bearer [REDACTED]` and token counts; `finalize` checks `finding:v2` `conflictingEvidenceRefs` against `evidenceMap`; added `verifyRunManifestIntegrity` and `retrieveAuthorizedArtifact` (incident-scoped denial, integrity verification, and `access-audit.ndjson` logging).
+  - Added separately authored [testing-system/fixtures/oracle-p1-cases.mjs](testing-system/fixtures/oracle-p1-cases.mjs) and `verifyDeployedBoundaryIsolation` in [testing-system/src/blind-boundary.mjs](testing-system/src/blind-boundary.mjs) (keeps `T5.3` `BLOCKED` on same-user host).
+  - Added [shared-contracts/tests/p1-evidence-envelope.test.mjs](shared-contracts/tests/p1-evidence-envelope.test.mjs) (`3/3` passed) and [testing-system/tests/p1-evidence-and-isolation.test.mjs](testing-system/tests/p1-evidence-and-isolation.test.mjs) (`5/5` passed).
+- **Verified test results:**
+  - `cd shared-contracts; node --test tests/p1-evidence-envelope.test.mjs; npm test` → exit `0`, **3/3** focused, **16/16** suite (`93.69 ms`).
+  - `cd incident-service; npm test` → exit `0`, **28/28** passed (`3704.44 ms`).
+  - `cd incident-web; npm test` → exit `0`, **19/19** passed (`251.73 ms`).
+  - `cd testing-system; node --test tests/p1-evidence-and-isolation.test.mjs; npm test` → exit `0`, **5/5** focused (`142.11 ms`), **98/98** suite (`20241.95 ms`).
+- **Remaining P0/P1 blockers:** `T5.3`/`T5.5` OS-enforced blind boundary (`BLOCKED`, Docker daemon unavailable on host), independent reviewer / named role assignments (`data owner`, `model owner`, `independent reviewer`, `operator`) open, P0 review gate open, `T4.3` tolerances `UNAPPROVED`, `FR-1.5` vs `FR-5.2` `UNDECIDED`, and `campaign-42-v4` `INCONCLUSIVE`.
+
+
+## P1 iteration audit and fixes — 16 December 2026
+
+- Artifact retrieval now requires a manifest incident binding, independently supplied trusted manifest digest and a trusted authorization callback; cross-incident claims cannot authorize themselves. Manifest structure, artifact sizes/digests and all v2 finding references are checked. Retrieval rechecks the selected bytes before returning them. This helper is not integrated with a production identity system and local filesystem races/custody remain open.
+- Finding downgrade now rejects loss of v2 evidence, tool or model metadata unless explicitly requested; upgrade copies caller-supplied arrays. Boundary check no longer treats caller-provided isolation booleans as verified readiness. Evidence schema and validator were aligned for IDs, clock anchors and integer bounds; missing digest payload is rejected. Redaction preserves prototype-named keys safely.
+- Host suites: shared-contracts 16/16, testing-system 98/98, zero failed/skipped; focused P1 tests 8/8. Evidence schema passed Draft 2020-12 schema check. The purported independent authorship of oracle fixtures and actual OS isolation remain unverified; T5.3/T5.5 remain BLOCKED.
+
+
+## 2026-12-16T04:48+05:30 — Ponytail P1 audit follow-up (fail-closed authorize callback)
+
+- Audited all 4 P1 review items against current code (`artifact-store.mjs`, `validate.mjs`, `blind-boundary.mjs`, `evidence-envelope.mjs`): incident-bound manifests, trusted manifest digest enforcement, non-lossy `downgradeFindingV2ToV1` (`{ allowLossy }`), `BLOCKED` `verifyDeployedBoundaryIsolation`, and Unicode-aware `evidence-envelope:v1` validation were already in place.
+- Fixed the remaining edge case in [testing-system/src/artifact-store.mjs](testing-system/src/artifact-store.mjs): wrapped `authorize(...)` in `try/catch` inside `retrieveAuthorizedArtifact` so a throwing auth callback fails closed (`cross-incident-access-denied`) and logs `denied-scope`, with a focused test in [testing-system/tests/p1-evidence-and-isolation.test.mjs](testing-system/tests/p1-evidence-and-isolation.test.mjs).
+- Verified:
+  - `cd shared-contracts; npm test` → exit `0`, **16/16 passed** (`110.45 ms`).
+  - `cd testing-system; node --test tests/p1-evidence-and-isolation.test.mjs; npm test` → exit `0`, **5/5** focused (`89.31 ms`), **98/98** suite (`19961.41 ms`).
+
+
+## 2026-12-16T05:00+05:30 — P2 dataset lineage audit, `triage-label.v1` contract & `v5` plan
+
+- **Dataset inventory & read-only audits (`flytbase-ahc-swe-qa-hackathon/` and original campaigns/derivatives preserved untouched):**
+  - `cd generator; node src/dataset-quality-gate.mjs output/campaign-42-v4-19bfd497-42a9-49b4-9665-02c1502a0a08` → exit `2`, `verdict: "INCONCLUSIVE"` (`artifact-integrity-and-run-uniqueness`, `stress-count: 20`, `unavailable-evidence: 4` = `PASS`; `original-scenario-family-isolation`, `clock-error-bound`, `independent-review-and-product-evidence`, `blind-evaluation-isolation` = `INCONCLUSIVE`).
+  - Added read-only [generator/src/p2-lineage-audit.mjs](generator/src/p2-lineage-audit.mjs) and [generator/tests/p2-lineage-audit.test.mjs](generator/tests/p2-lineage-audit.test.mjs).
+  - `cd generator; node src/p2-lineage-audit.mjs output/campaign-42-v4-19bfd497-42a9-49b4-9665-02c1502a0a08` → exit `2`, `verdict: "INCONCLUSIVE"`, `totalRuns: 216` (`train: 120`, `validation: 40`, `test-in-range: 20`, `test-stress-stronger: 20`, `test-stress-in-range: 10`, `test-stress-controls: 6`), `runsWithScenarioFamily: 0/216`, `failures: []`, `inconclusives: ["missing-scenario-family-lineage:0/216", "missing-independent-human-review", "clock-uncertainty-is-observed-host-drift-not-hard-bound"]`, plus `12`-run blinded `pending-human-review` sample.
+- **Documentation & contracts:** Created [P2_DATASET_AUDIT_AND_LABEL_CONTRACT.md](P2_DATASET_AUDIT_AND_LABEL_CONTRACT.md) documenting dataset provenance, `policy-v2` defect vs. `v4` limits, `triage-label.v1` non-circular labeling contract & adjudication procedure, and the `v5` dataset plan.
+- **Verified tests:**
+  - `cd generator; node --test tests/p2-lineage-audit.test.mjs; npm test` → exit `0`, **3/3** focused (`135.09 ms`), **54/54** suite (`24106.76 ms`).
+- **Remaining P2 gates:** `T7.3` / `v4` dataset remains **`INCONCLUSIVE` / NOT APPROVED** for model training; named Data Owner, Model Owner, and Independent Reviewer remain open; `T5.3` blind boundary remains `BLOCKED`. P3 has not been started.
+
+
+## P2 audit corrections — 16 December 2026
+
+- Removed the purported blinded sample because original IDs/order could leak split metadata; review sample remains BLOCKED. Nested forbidden fields, unsafe label paths, duplicate/malformed runs and missing/invalid windows are now handled; a clean key scan remains INCONCLUSIVE without independent participant-scope and leakage validation. The tool does not independently establish lineage, clock bounds, human review or a blind boundary.
+- Read-only current derivative audit: 216 runs, 0 recorded scenario families, no detected label hash failures, verdict INCONCLUSIVE. No dataset files were modified.
+- Host generator suite: 54/54 passed, zero failed/skipped; focused P2 tests 3/3 passed after the final regression addition.

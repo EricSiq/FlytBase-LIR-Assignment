@@ -40,8 +40,7 @@ export function computeSourceFreshness({ sourceTimestampUtcMs, receivedAtUtcMs, 
   return computeFreshnessState({ lastUpdateUtcMs: sourceTimestampUtcMs, connectionStatus, nowUtcMs, uncertainty });
 }
 
-const ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
-const POLICY_RE = /^.{1,40}$/;
+const ID_RE = /^[A-Za-z0-9._-]{1,80}$(?![\s\S])/;
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const TELEMETRY_KNOWN = new Set(['schemaVersion', 'deviceId', 'sourceTimestampUtcMs', 'sequence', 'position', 'extensions']);
 const MARKER_KEYS = new Set(['schemaVersion', 'incidentId', 'eventId', 'actorId', 'createdAtUtcMs', 'audience', 'label', 'geometry', 'uncertainty']);
@@ -151,14 +150,14 @@ export function validateMarkerEvent(raw) {
     || (Array.isArray(raw.audience) && raw.audience.length >= 1 && raw.audience.length <= 100
       && raw.audience.every((id) => typeof id === 'string' && ID_RE.test(id)));
   if (!validAudience) return { ok: false, error: 'invalid-audience' };
-  if (typeof raw.label !== 'string' || raw.label.length < 1 || raw.label.length > 200) {
+  if (typeof raw.label !== 'string' || Array.from(raw.label).length < 1 || Array.from(raw.label).length > 200) {
     return { ok: false, error: 'invalid-label' };
   }
-  if (!isPlainObject(raw.geometry) || raw.geometry.kind !== 'point' || !isCoord(raw.geometry.lat, raw.geometry.lon)) {
+  if (!isPlainObject(raw.geometry) || !hasOnlyKeys(raw.geometry, new Set(['kind', 'lat', 'lon'])) || raw.geometry.kind !== 'point' || !isCoord(raw.geometry.lat, raw.geometry.lon)) {
     return { ok: false, error: 'invalid-geometry' };
   }
   if (raw.uncertainty !== undefined && raw.uncertainty !== null
-    && (typeof raw.uncertainty !== 'string' || raw.uncertainty.length > 200)) {
+    && (typeof raw.uncertainty !== 'string' || Array.from(raw.uncertainty).length > 200)) {
     return { ok: false, error: 'invalid-uncertainty' };
   }
   return { ok: true, value: raw };
@@ -196,7 +195,7 @@ export function validateMessageEvent(raw) {
     return { ok: false, error: 'invalid-message-body' };
   }
   if (raw.uncertainty !== undefined && raw.uncertainty !== null
-    && (typeof raw.uncertainty !== 'string' || raw.uncertainty.length > 200)) {
+    && (typeof raw.uncertainty !== 'string' || Array.from(raw.uncertainty).length > 200)) {
     return { ok: false, error: 'invalid-uncertainty' };
   }
   return { ok: true, value: raw };
@@ -223,7 +222,7 @@ export function validateFreshnessView(raw) {
   if (raw.schemaVersion !== CONTRACT_VERSION) return { ok: false, error: 'unsupported-schema-version' };
   if (typeof raw.deviceId !== 'string' || !ID_RE.test(raw.deviceId)) return { ok: false, error: 'invalid-device-id' };
   if (!FRESHNESS_SET.has(raw.state)) return { ok: false, error: 'invalid-freshness-state' };
-  if (typeof raw.policyVersion !== 'string' || !POLICY_RE.test(raw.policyVersion)) {
+  if (typeof raw.policyVersion !== 'string' || Array.from(raw.policyVersion).length < 1 || Array.from(raw.policyVersion).length > 40) {
     return { ok: false, error: 'invalid-policy-version' };
   }
   if (!isUtcMs(raw.observedAtUtcMs)) return { ok: false, error: 'invalid-observed-at' };
@@ -231,7 +230,7 @@ export function validateFreshnessView(raw) {
     return { ok: false, error: 'invalid-last-update' };
   }
   if (raw.uncertainty !== undefined && raw.uncertainty !== null
-    && (typeof raw.uncertainty !== 'string' || raw.uncertainty.length > 200)) {
+    && (typeof raw.uncertainty !== 'string' || Array.from(raw.uncertainty).length > 200)) {
     return { ok: false, error: 'invalid-uncertainty' };
   }
   return { ok: true, value: raw };
