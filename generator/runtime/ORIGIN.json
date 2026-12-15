@@ -1,0 +1,6 @@
+{
+  "source": "flytbase-ahc-swe-qa-hackathon working tree",
+  "sourceCommit": "16db625db9c954d709acf5b25d4c24bb8c8e6eb1",
+  "sourceWasDirty": true,
+  "note": "Snapshot includes uncommitted instrumentation as it existed at copy time. Runtime entrypoints subsequently gained dynamic port reporting. Per-attempt runtimeSha256 identifies source and dependency lockfile content."
+}

@@ -1,0 +1,30 @@
+# Confidential / local assignment PDFs
+*.pdf
+
+# Dependencies
+**/node_modules/
+
+# Generated telemetry datasets, pilot outputs, and test artifacts
+generator/output/
+playwright-report/
+test-results/
+
+# Build & coverage outputs
+**/dist/
+**/build/
+**/coverage/
+**/.vite/
+
+# Environment & secrets
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+
+# Temporary scratch files, logs & OS metadata
+tmp/
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini

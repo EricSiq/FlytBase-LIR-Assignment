@@ -1,0 +1,6 @@
+{
+  "name": "flytbase-generator-runtime",
+  "private": true,
+  "type": "module",
+  "workspaces": ["backend", "simulator", "protocol"]
+}
