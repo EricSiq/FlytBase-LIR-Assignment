@@ -7,6 +7,7 @@ import {
   PROVISIONAL_THRESHOLDS_MS,
   assertIncidentScope,
   computeFreshnessState,
+  computeSourceFreshness,
   isMessageVisibleTo,
   normalizeTelemetry,
   validateFreshnessView,
@@ -20,6 +21,15 @@ test('product vertical-slice schemas are valid JSON and versioned', () => {
     assert.equal(schema.additionalProperties, false);
     assert.ok(schema.$id.endsWith(':v1'));
   }
+});
+
+test('unknown connection and invalid timestamp cannot be reported live', () => {
+  assert.equal(computeFreshnessState({ connectionStatus: 'unknown', lastUpdateUtcMs: 1000, nowUtcMs: 1100 }).state, 'unknown');
+  assert.equal(computeFreshnessState({ connectionStatus: 'connected', lastUpdateUtcMs: -1, nowUtcMs: 1000 }).state, 'unknown');
+  assert.equal(computeFreshnessState({ connectionStatus: 'disconnected', lastUpdateUtcMs: -1, nowUtcMs: 1000 }).state, 'disconnected');
+  assert.equal(computeSourceFreshness({ sourceTimestampUtcMs: 1000, receivedAtUtcMs: 20000, nowUtcMs: 20100 }).state, 'stale');
+  assert.equal(computeSourceFreshness({ sourceTimestampUtcMs: 21000, receivedAtUtcMs: 20000, nowUtcMs: 20100 }).state, 'unknown');
+  assert.equal(computeSourceFreshness({ sourceTimestampUtcMs: 20000, receivedAtUtcMs: 20000, nowUtcMs: 20100, uncertainty: 'source-timestamp-missing' }).state, 'unknown');
 });
 
 test('normalizeTelemetry preserves FR-3.3 dynamic fields and does not invent missing sequence', () => {

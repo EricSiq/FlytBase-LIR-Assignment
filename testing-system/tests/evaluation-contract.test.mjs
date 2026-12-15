@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { evaluateHealthyDefectPair } from '../src/blinded-evaluation.mjs';
 
-const base = { scenarioKind: 'marker', expectedMarkerId: 'marker-1', visibleMarkerIds: ['marker-1'], connectionStatus: 'connected', displayedState: 'live', displayedSeq: 1, targetSeq: 1, lastUpdateUtcMs: 10000, observedAtUtcMs: 12000, events: [{ seq: 1 }] };
+const base = { scenarioKind: 'marker', expectedMarkerId: 'marker-1', visibleMarkerIds: ['marker-1'], connectionStatus: 'connected', displayedState: 'live', displayedSeq: 1, targetSeq: 1, lastUpdateUtcMs: 10000, observedAtUtcMs: 12000, clockUncertaintyMs: 0, events: [{ seq: 1 }] }; // One synthetic clock.
 
 test('private expected outcomes follow either case permutation after findings are locked', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'evaluation-order-'));
@@ -33,12 +33,19 @@ test('missing marker evidence is inconclusive and model outcomes are locked', as
     assert.equal(report.deterministicCounts.FAIL, 1);
     for (const run of report.lockedRuns) {
       const manifest = JSON.parse(readFileSync(run.manifestPath, 'utf8'));
+      const findingEntry = manifest.artifacts.find((item) => item.name === 'deterministic-finding.json');
+      assert.ok(findingEntry);
+      const findingRaw = readFileSync(join(dir, run.aliasId, findingEntry.name));
+      assert.equal(createHash('sha256').update(findingRaw).digest('hex'), findingEntry.sha256);
+      assert.deepEqual(JSON.parse(findingRaw).uncertainty, run.deterministicReasons);
       const entry = manifest.artifacts.find((item) => item.name === 'model-result.json');
       assert.ok(entry);
       const raw = readFileSync(join(dir, run.aliasId, entry.name));
       assert.equal(createHash('sha256').update(raw).digest('hex'), entry.sha256);
       assert.equal(JSON.parse(raw).verdict, 'BLOCKED');
     }
+    assert.equal(report.comparisons.find((item) => item.deterministicVerdict === 'INCONCLUSIVE').deterministicCorrect, null);
+    assert.equal(report.comparisons.every((item) => item.agreesWithDeterministic === null), true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

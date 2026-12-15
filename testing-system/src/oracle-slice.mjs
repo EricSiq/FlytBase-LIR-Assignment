@@ -29,7 +29,7 @@ export function evaluateSliceOracleCase({
   lastUpdateUtcMs = null,
   observedAtUtcMs = null,
   connectionStatus = null,
-  clockUncertaintyMs = 0,
+  clockUncertaintyMs = null,
   thresholds = { liveMaxAgeMs: 5000, delayedMaxAgeMs: 15000 },
 } = {}) {
   const base = {
@@ -57,11 +57,10 @@ export function evaluateSliceOracleCase({
   const missing = [];
   if (typeof evidenceRef !== 'string' || !evidenceRef) missing.push('missing-evidence-ref');
   if (!Array.isArray(events)) missing.push('missing-event-log');
-  if (!Number.isInteger(targetSeq) || targetSeq < 0) missing.push('missing-target-seq');
+  if (!Number.isSafeInteger(targetSeq) || targetSeq < 0) missing.push('missing-target-seq');
   if (typeof displayedState !== 'string' || !displayedState) missing.push('missing-displayed-state');
-  if (!Number.isInteger(displayedSeq) || displayedSeq < 0) missing.push('missing-displayed-seq');
-  if (typeof connectionStatus !== 'string' || !connectionStatus) missing.push('missing-connection-status');
-  if (!Number.isFinite(clockUncertaintyMs) || clockUncertaintyMs < 0) missing.push('invalid-clock-uncertainty');
+  if (!Number.isSafeInteger(displayedSeq) || displayedSeq < 0) missing.push('missing-displayed-seq');
+  if (!['connected', 'disconnected', 'reconnecting', 'closed'].includes(connectionStatus)) missing.push('missing-or-unknown-connection-status');
 
   if (missing.length > 0) {
     return assertValidFinding({
@@ -72,7 +71,7 @@ export function evaluateSliceOracleCase({
     });
   }
 
-  const hasTargetSeq = events.some((ev) => Number.isInteger(ev?.seq) && ev.seq >= targetSeq);
+  const hasTargetSeq = events.some((ev) => Number.isSafeInteger(ev?.seq) && ev.seq === targetSeq);
   if (!hasTargetSeq) {
     return assertValidFinding({
       ...base,
@@ -89,6 +88,10 @@ export function evaluateSliceOracleCase({
       evidenceRefs: [evidenceRef],
       uncertainty: ['replay-or-convergence-behind-target-seq'],
     });
+  }
+
+  if (displayedSeq > targetSeq) {
+    return assertValidFinding({ ...base, verdict: 'INCONCLUSIVE', evidenceRefs: [evidenceRef], uncertainty: ['displayed-sequence-ahead-of-source-evidence'] });
   }
 
   if (connectionStatus !== 'connected') {
@@ -111,13 +114,22 @@ export function evaluateSliceOracleCase({
     });
   }
 
-  if (!Number.isFinite(lastUpdateUtcMs) || !Number.isFinite(observedAtUtcMs)) {
+  if (!Number.isSafeInteger(lastUpdateUtcMs) || lastUpdateUtcMs < 0
+    || !Number.isSafeInteger(observedAtUtcMs) || observedAtUtcMs < 0) {
     return assertValidFinding({
       ...base,
       verdict: 'INCONCLUSIVE',
       evidenceRefs: [evidenceRef],
       uncertainty: ['insufficient-timing-evidence'],
     });
+  }
+
+  if (!Number.isFinite(clockUncertaintyMs) || clockUncertaintyMs < 0) {
+    return assertValidFinding({ ...base, verdict: 'INCONCLUSIVE', evidenceRefs: [evidenceRef], uncertainty: ['clock-uncertainty-unavailable'] });
+  }
+  if (!Number.isFinite(thresholds?.liveMaxAgeMs) || !Number.isFinite(thresholds?.delayedMaxAgeMs)
+    || thresholds.liveMaxAgeMs < 0 || thresholds.delayedMaxAgeMs < thresholds.liveMaxAgeMs) {
+    return assertValidFinding({ ...base, verdict: 'INCONCLUSIVE', evidenceRefs: [evidenceRef], uncertainty: ['invalid-freshness-thresholds'] });
   }
 
   const ageMs = observedAtUtcMs - lastUpdateUtcMs;
@@ -188,7 +200,8 @@ export function evaluateOlderPositionCase({
     });
   }
 
-  const hasValidPos = (p) => Boolean(p) && Number.isFinite(p.lat) && Number.isFinite(p.lon) && Number.isInteger(p.seq);
+  const hasValidPos = (p) => Boolean(p) && Number.isFinite(p.lat) && p.lat >= -90 && p.lat <= 90
+    && Number.isFinite(p.lon) && p.lon >= -180 && p.lon <= 180 && Number.isSafeInteger(p.seq) && p.seq >= 0;
   if (!hasValidPos(expectedLatestPosition) || !hasValidPos(displayedPosition)) {
     return assertValidFinding({
       ...base,
@@ -260,8 +273,9 @@ export function evaluateMapPlacementCase({
 
   const validEntity = (x) => Boolean(x)
     && typeof x.entityId === 'string' && x.entityId.length > 0
-    && Number.isFinite(x.lat) && Number.isFinite(x.lon)
-    && Number.isFinite(x.timestampUtcMs);
+    && Number.isFinite(x.lat) && x.lat >= -90 && x.lat <= 90
+    && Number.isFinite(x.lon) && x.lon >= -180 && x.lon <= 180
+    && Number.isSafeInteger(x.timestampUtcMs) && x.timestampUtcMs >= 0;
 
   if (!validEntity(expected) || !validEntity(observed)) {
     return assertValidFinding({
@@ -295,7 +309,8 @@ export function evaluateMapPlacementCase({
   }
 
   const latErr = Math.abs(observed.lat - expected.lat);
-  const lonErr = Math.abs(observed.lon - expected.lon);
+  const rawLongitudeDifference = Math.abs(observed.lon - expected.lon);
+  const lonErr = Math.min(rawLongitudeDifference, 360 - rawLongitudeDifference);
   if (latErr > provisionalToleranceDeg || lonErr > provisionalToleranceDeg) {
     return assertValidFinding({
       ...base,
@@ -330,6 +345,7 @@ export function evaluateVideoFeedCase({
   statusBadge = null,
   decodedFramesBefore = null,
   decodedFramesAfter = null,
+  observationWindowMs = null,
   ruleId = 'slice-video-frames-v1',
   policyVersion = 'provisional-v1',
 } = {}) {
@@ -378,6 +394,10 @@ export function evaluateVideoFeedCase({
 
   if (decodedFramesAfter < decodedFramesBefore) {
     return assertValidFinding({ ...base, verdict: 'INCONCLUSIVE', evidenceRefs: [evidenceRef], uncertainty: ['decoded-frame-counter-reset'] });
+  }
+
+  if (!Number.isFinite(observationWindowMs) || observationWindowMs < 1000) {
+    return assertValidFinding({ ...base, verdict: 'INCONCLUSIVE', evidenceRefs: [evidenceRef], uncertainty: ['insufficient-frame-observation-window'] });
   }
 
   if (decodedFramesAfter === decodedFramesBefore) {

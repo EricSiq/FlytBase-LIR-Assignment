@@ -17,6 +17,8 @@ Follow [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md) for prerequisites, clean startup, two-
 
 The test suites use temporary local instances; run `npm test` in each of `shared-contracts`, `incident-service`, `incident-web`, `testing-system` and `generator` after installing the dependencies in the runbook. Hosted-model calls are opt-in; tests use mocked providers. Record pass, fail and skip counts from the environment being used.
 
+For the local video demo, start `node incident-service/src/demo.mjs` and follow the runbook. It binds to loopback with an OS-assigned port and creates disposable local state. This is not a public deployment recipe.
+
 ## Boundaries
 
 The model investigator uses a restricted Node child and brokered tools, but **OS-enforced blind evaluation remains blocked**. Manifests provide local integrity hashes, not independently authenticated provenance. Map precision and freshness thresholds are provisional. This prototype lacks operational identity assurance, a real drone feed, field validation, and comprehensive accessibility and load testing. See [DesignDoc.md](DesignDoc.md) and [requirements.md](requirements.md) for details.

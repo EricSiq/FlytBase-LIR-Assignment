@@ -47,6 +47,7 @@ test('evaluateHealthyDefectPair integrates real Chromium browser evidence, locks
       targetSeq: ev.expectedLatestSeq,
       lastUpdateUtcMs: 10000,
       observedAtUtcMs: 12000,
+      clockUncertaintyMs: 0, // Synthetic timing fixture, not a measured clock bound.
       events: ev.serviceEvents.events,
     });
     const healthyCase = asCase(browserEv);
@@ -188,7 +189,7 @@ test('runTwoBrowserStaleReconnectCase returns BLOCKED without target and INCONCL
   }
 });
 
-test('matched live healthy and stale-as-live-after-reconnect servers produce PASS and FAIL and lock into evaluateHealthyDefectPair', async (t) => {
+test('stale reconnect observations remain inconclusive without a measured clock bound', async (t) => {
   const outDir = mkdtempSync(join(tmpdir(), 'matched-stale-pair-'));
   const healthySrv = createIncidentServer({});
   const defectSrv = createIncidentServer({ INCIDENT_TEST_DEFECT: 'stale-as-live-after-reconnect' });
@@ -216,8 +217,10 @@ test('matched live healthy and stale-as-live-after-reconnect servers produce PAS
       outDir: join(outDir, 'defect'),
     });
 
-    assert.equal(healthyRes.status, 'PASS');
-    assert.equal(defectRes.status, 'FAIL');
+    assert.equal(healthyRes.status, 'INCONCLUSIVE');
+    assert.equal(defectRes.status, 'INCONCLUSIVE');
+    assert.ok(healthyRes.finding.uncertainty.includes('clock-uncertainty-unavailable'));
+    assert.ok(defectRes.finding.uncertainty.includes('clock-uncertainty-unavailable'));
 
     const hEv = JSON.parse(readFileSync(healthyRes.evidencePath, 'utf8'));
     const dEv = JSON.parse(readFileSync(defectRes.evidencePath, 'utf8'));
@@ -243,8 +246,7 @@ test('matched live healthy and stale-as-live-after-reconnect servers produce PAS
       env: {},
       artifactRootDir: join(outDir, 'locked'),
     });
-    assert.equal(pair.deterministicCounts.PASS, 1);
-    assert.equal(pair.deterministicCounts.FAIL, 1);
+    assert.equal(pair.deterministicCounts.INCONCLUSIVE, 2); // No measured cross-clock uncertainty bound.
     assert.equal(pair.modelCounts.BLOCKED, 2);
     assert.equal(pair.blindEvaluationStatus, 'BLOCKED');
   } finally {
@@ -267,6 +269,7 @@ test('Groq GPT-OSS mocked investigation uses read-only tools without determinist
       targetSeq: 3,
       lastUpdateUtcMs: 10000,
       observedAtUtcMs: 12000,
+      clockUncertaintyMs: 0,
       events: [{ seq: 1 }, { seq: 3 }],
     };
     const defectCase = {
@@ -277,6 +280,7 @@ test('Groq GPT-OSS mocked investigation uses read-only tools without determinist
       targetSeq: 4,
       lastUpdateUtcMs: 10000,
       observedAtUtcMs: 28000,
+      clockUncertaintyMs: 0,
       events: [{ seq: 1 }, { seq: 4 }],
     };
 
@@ -365,6 +369,8 @@ test('Groq GPT-OSS mocked investigation uses read-only tools without determinist
 });
 
 test('evaluateOlderPositionCase enforces PASS, FAIL, and INCONCLUSIVE on missing position or reconnect evidence', () => {
+  assert.equal(evaluateOlderPositionCase({ expectedLatestPosition: { lat: 999, lon: 2, seq: 4 }, displayedPosition: { lat: 999, lon: 2, seq: 4 }, reconnected: true }).verdict, 'INCONCLUSIVE');
+  assert.equal(evaluateOlderPositionCase({ expectedLatestPosition: { lat: 1, lon: 2, seq: -1 }, displayedPosition: { lat: 1, lon: 2, seq: -1 }, reconnected: true }).verdict, 'INCONCLUSIVE');
   const pass = evaluateOlderPositionCase({
     expectedLatestPosition: { lat: 12.98, lon: 77.61, seq: 4 },
     displayedPosition: { lat: 12.98, lon: 77.61, seq: 4 },
@@ -466,6 +472,9 @@ test('matched live healthy and older-position-overwrites-newer servers produce P
 });
 
 test('evaluateMapPlacementCase enforces CRS, entity attribution, provisional tolerance, and INCONCLUSIVE on missing evidence', () => {
+  const antimeridian = evaluateMapPlacementCase({ expected: { entityId: 'drone-1', lat: 0, lon: 180, timestampUtcMs: 1000 }, observed: { entityId: 'drone-1', lat: 0, lon: -180, timestampUtcMs: 1000, coordinateSystem: 'WGS84' } });
+  assert.equal(antimeridian.verdict, 'PASS');
+  assert.equal(evaluateMapPlacementCase({ expected: { entityId: 'drone-1', lat: 95, lon: 0, timestampUtcMs: 1000 }, observed: { entityId: 'drone-1', lat: 95, lon: 0, timestampUtcMs: 1000, coordinateSystem: 'WGS84' } }).verdict, 'INCONCLUSIVE');
   const expected = { entityId: 'part-2', lat: 12.9756, lon: 77.6012, timestampUtcMs: 5000 };
 
   assert.equal(evaluateMapPlacementCase({
@@ -623,9 +632,13 @@ test('evaluateVideoFeedCase returns BLOCKED when media source is unavailable and
     statusBadge: 'live',
     decodedFramesBefore: 10,
     decodedFramesAfter: 10,
+    observationWindowMs: 1200,
   });
   assert.equal(frozenAsLive.verdict, 'FAIL');
   assert.ok(frozenAsLive.uncertainty.includes('frozen-video-displayed-as-live'));
+  const missingWindow = evaluateVideoFeedCase({ mediaSourceAvailable: true, expectedFeedId: 'drone-1', observedFeedId: 'drone-1', statusBadge: 'live', decodedFramesBefore: 10, decodedFramesAfter: 10 });
+  assert.equal(missingWindow.verdict, 'INCONCLUSIVE');
+  assert.ok(missingWindow.uncertainty.includes('insufficient-frame-observation-window'));
 });
 
 

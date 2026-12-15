@@ -18,16 +18,38 @@ import {
 test('marker form keeps escaped draft values and requires a joined participant', () => {
   const view = { ...createInitialViewState(), markerDraft: { label: '<unsafe>', lat: '18.5', lon: '73.6' } };
   const idle = renderParticipantView(view);
-  assert.match(idle, /name="label"[^>]*value="&lt;unsafe&gt;"[^>]*disabled/);
+  assert.doesNotMatch(idle, /id="marker-form"/);
   const joined = renderParticipantView({ ...view, joinStatus: 'joined' });
+  assert.match(joined, /name="label"[^>]*value="&lt;unsafe&gt;"/);
   assert.match(joined, /name="lat"[^>]*min="-90"[^>]*max="90"/);
   assert.match(joined, /name="lon"[^>]*min="-180"[^>]*max="180"/);
   assert.match(joined, /role="status"/);
 });
 
+test('join and closure views retain the name without displaying incident data', () => {
+  const view = { ...createInitialViewState(), incidentId: 'inc-1', participantName: '<Crew>', joinStatus: 'error' };
+  const failed = renderParticipantView(view);
+  assert.match(failed, /name="participantName"[^>]*value="&lt;Crew&gt;"/);
+  assert.doesNotMatch(failed, /id="message-form"/);
+  const closed = renderParticipantView({ ...view, joinStatus: 'closed', connectionStatus: 'closed' });
+  assert.match(closed, /Incident closed\. Live access has ended/);
+  assert.doesNotMatch(closed, /class="lir-grid"/);
+  assert.match(closed, /id="join-form"/);
+});
+
+test('connection status distinguishes not joined from a lost incident connection', () => {
+  const initial = renderParticipantView(createInitialViewState());
+  assert.match(initial, /data-connection-badge="not-joined">Not joined/);
+  const reconnecting = renderParticipantView({ ...createInitialViewState(), joinStatus: 'joined', connectionStatus: 'reconnecting' });
+  assert.match(reconnecting, /data-connection-badge="reconnecting">Reconnecting/);
+  assert.match(reconnecting, /class="connection-notice" role="status" >Connection lost/);
+  const connected = renderParticipantView({ ...createInitialViewState(), joinStatus: 'joined', connectionStatus: 'connected' });
+  assert.match(connected, /class="connection-notice" role="status" hidden/);
+});
+
 test('invalid stationary timestamp is never interpolated into markup', () => {
   const view = { ...createInitialViewState(), joinStatus: 'joined', connectionStatus: 'connected',
-    participants: [{ participantId: 'part-1', name: 'Crew', lastPosition: { receivedAtUtcMs: 1000, stationarySinceUtcMs: '<img src=x onerror=alert(1)>' } }] };
+    participants: [{ participantId: 'part-1', name: 'Crew', lastPosition: { sourceTimestampUtcMs: 1000, receivedAtUtcMs: 1000, stationarySinceUtcMs: '<img src=x onerror=alert(1)>' } }] };
   const markup = renderParticipantView(view, 1200);
   assert.doesNotMatch(markup, /<img|stationary-since-/);
   view.participants[0].lastPosition.stationarySinceUtcMs = 1000;
@@ -123,11 +145,11 @@ test('stale, disconnected, unavailable, and unknown items never appear live', ()
     joinStatus: 'joined',
     connectionStatus: 'connected',
     participants: [
-      { participantId: 'p-1', name: 'Stationary Live', lastPosition: { receivedAtUtcMs: t0, stationarySinceUtcMs: t0 - 60000 } },
-      { participantId: 'p-2', name: 'Silent Stale', lastPosition: { receivedAtUtcMs: t0 - 20000 } },
+      { participantId: 'p-1', name: 'Stationary Live', lastPosition: { sourceTimestampUtcMs: t0, receivedAtUtcMs: t0, stationarySinceUtcMs: t0 - 60000 } },
+      { participantId: 'p-2', name: 'Silent Stale', lastPosition: { sourceTimestampUtcMs: t0 - 20000, receivedAtUtcMs: t0 - 20000 } },
     ],
     markers: [
-      { eventId: 'm-old', actorId: 'p-2', label: 'Old pin', geometry: { lat: 12.9, lon: 77.5 }, receivedAtUtcMs: t0 - 20000 },
+      { eventId: 'm-old', actorId: 'p-2', label: 'Old pin', geometry: { lat: 12.9, lon: 77.5 }, createdAtUtcMs: t0 - 20000, receivedAtUtcMs: t0 - 20000 },
     ],
   };
   const html = renderParticipantView(view, t0 + 1000);
@@ -175,6 +197,20 @@ test('map coordinate view renders CRS, selected entity, precision, unapproved to
   assert.match(html, /Video feed \(T2\.6\/T4\.4\): incomplete\/unavailable/);
   assert.match(html, /id="video-panel"[^>]*data-video-status="unavailable"[^>]*data-frame-progress="unknown"/);
   assert.match(html, /Real drone feed unavailable/);
+});
+
+test('map plots authorized positions with escaped labels and a coordinate fallback', () => {
+  const view = { ...createInitialViewState(), joinStatus: 'joined', connectionStatus: 'connected',
+    participants: [{ participantId: 'p-1', name: '<Crew>', lastPosition: { lat: 12.9756, lon: 77.6012, sourceTimestampUtcMs: 5000, receivedAtUtcMs: 5000 } }] };
+  const html = renderParticipantView(view, 6000);
+  assert.match(html, /tile\.openstreetmap\.org\/15\//);
+  assert.match(html, /Participant: &lt;Crew&gt;/);
+  assert.match(html, /Entities in map view/);
+  assert.match(html, /id="map-selection"/);
+  assert.doesNotMatch(html, /Participant: <Crew>/);
+  const noPosition = renderParticipantView({ ...view, participants: [] }, 6000);
+  assert.match(noPosition, /Map unavailable until a position is selected/);
+  assert.doesNotMatch(noPosition, /tile\.openstreetmap\.org/);
 });
 
 

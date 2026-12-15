@@ -41,7 +41,8 @@ test('two participants see a selected synthetic drone and honest disconnect stat
       assert.match(await page.locator('#drone-panel').innerText(), /Synthetic shared test fleet/);
     }
     await pageB.waitForSelector('#synthetic-video-panel[data-feed-id="drone-2"][data-progress="advancing"]', { timeout: 8000 });
-    assert.match(await pageB.locator('#synthetic-video-panel').innerText(), /not a live drone camera/);
+    assert.match(await pageB.locator('#synthetic-video-panel').innerText(), /Synthetic video sample \(prerecorded\)/);
+    assert.match(await pageB.locator('#synthetic-video-panel').textContent(), /not a live view of the incident/);
     await pageB.locator('#synthetic-video').evaluate((video) => video.pause());
     await pageB.waitForSelector('#synthetic-video-panel[data-progress="paused"]', { timeout: 5000 });
     await pageB.locator('#synthetic-video').evaluate((video) => video.play());

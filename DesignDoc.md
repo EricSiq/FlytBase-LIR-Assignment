@@ -14,7 +14,7 @@ The companion product-aware testing system verifies the running product from use
 
 The intended experience is an evolving, incident-scoped picture for firefighters, police, medical responders, site staff, drone operators, and remote coordinators. Deterministic rules can present the latest authorized observations, highlight relevant updates, and show source, time, location, and uncertainty. An optional existing LLM may help the **testing agent** plan and explain investigations; any optional participant-facing summary must be grounded in authorized evidence and must never delay, replace, or silently filter the underlying incident updates. A reported observation remains a report unless an authorized person or verified source establishes otherwise.
 
-The present workspace cannot yet establish accurate or dependable on-the-ground reporting: its drone input is simulated, incident/product workflows and live multi-user testing are not verified, video-frame freshness is separate from telemetry, and timing uncertainty and dataset review remain open. It must not be represented as an operational emergency-response system. Accuracy also depends on real sensor quality, participant reports, locations, authorization, and network behavior beyond the simulator.
+The current workspace demonstrates incident workflows and controlled multi-user browser checks using synthetic input. It cannot establish dependable on-the-ground reporting: drone input is simulated, the demonstrated video is prerecorded, and field validation, measured timing bounds and broader recovery testing remain necessary. It must not be represented as an operational emergency-response system. Accuracy also depends on real sensor quality, participant reports, locations, authorization, and network behavior beyond the simulator.
 
 | Potential bottleneck | Proposed response |
 | --- | --- |
@@ -207,9 +207,9 @@ This is a logical target, not a statement that an incident service, persistent h
 
 - **Simulator:** produce simulated drone and dock telemetry and simulator events through a common interface. Test-only controls change state and inject faults within isolated environments.
 - **Telemetry backend:** accept simulator messages, fan out topic payloads, retain applicable last values, provide the existing control API, and manage video paths. Retained values are not a complete history.
-- **Incident application/service (proposed):** own incident lifecycle, incident-scoped access, participants, shared content, message audiences, event history, and mappings to drone telemetry and video. Enforce authorization at the server boundary.
-- **Participant frontend (proposed):** show the authorized shared picture, task-focused views, per-item freshness, contributions, and connection/recovery state.
-- **Testing system (proposed):** orchestrate isolated scenarios, collect evidence from source/backend/browser, run checks, guide bounded investigation, and report results. It is not the incident product's authorization authority.
+- **Incident application/service:** own incident lifecycle, incident-scoped access, participants, shared content, message audiences, event history, and mappings to drone telemetry and video. Enforce authorization at the server boundary.
+- **Participant frontend:** show the authorized shared picture, task-focused views, per-item freshness, contributions, and connection/recovery state.
+- **Testing system:** orchestrate isolated scenarios, collect evidence from source/backend/browser, run checks, guide bounded investigation, and report results. It is not the incident product's authorization authority.
 
 ### 4.2 Existing interface facts
 
@@ -234,7 +234,7 @@ For telemetry instrumentation, use a stable event identity such as `(runId, sour
 
 ### 4.4 Proposed root-level repository structure
 
-The following is a **proposed layout**, not a statement that these directories or services already exist. New top-level project directories sit beside `generator/` at the workspace root. File names inside them are illustrative and can change as contracts become concrete.
+The following is a logical layout. The `generator/`, `incident-web/`, `incident-service/`, `shared-contracts/`, and `testing-system/` directories exist at the workspace root; nested entries are illustrative. Other marked directories are proposals.
 
 ```text
 FlytBase/                              # workspace / project root
@@ -244,14 +244,14 @@ FlytBase/                              # workspace / project root
 |   |-- src/                           # scenario and evidence tooling
 |   |-- tests/                         # generator tests
 |   +-- output/                        # local, versioned research artifacts
-|-- incident-web/                      # PROPOSED: participant UI
+|-- incident-web/                      # participant UI
 |   |-- src/                           # views, map, state, API and accessibility
 |   +-- tests/                         # UI unit and component tests
-|-- incident-service/                  # PROPOSED: incident API and live fan-out
+|-- incident-service/                  # incident API and live fan-out
 |   |-- src/                           # access, lifecycle, events and adapters
 |   +-- tests/                         # API, authorization and recovery tests
-|-- shared-contracts/                  # PROPOSED: versioned event/API schemas
-|-- testing-system/                    # PROPOSED: controller, rules, agent, evidence
+|-- shared-contracts/                  # versioned event/API schemas
+|-- testing-system/                    # controller, rules, agent, evidence
 |   |-- requirements/                 # structured versioned requirement records
 |   |-- checks/                        # deterministic checks and oracle fixtures
 |   |-- browser/                       # isolated multi-user Playwright scenarios
@@ -267,7 +267,7 @@ FlytBase/                              # workspace / project root
 
 **Isolation rule:** `flytbase-ahc-swe-qa-hackathon/` is a preserved reference. Do not create, edit, delete, install into, build from as a writable context, mount as a writable volume, place logs in, or run migrations/resets against that directory. Do not introduce symlinks, workspace dependencies, development watchers, or generated artifacts that write back to it. New application, test, build, configuration, and output files belong in the root-level project directories above or their own subdirectories. Inspect the reference and its documentation read-only when needed; run a separately maintained compatible copy or adapter from the standalone project. The current instrumented generator runtime is a snapshot with its own provenance and does not automatically mirror the protected reference. A test must target its explicitly isolated runtime and endpoints, never an existing user stack by default.
 
-Before implementation, choose the new root-level package/workspace boundaries, ownership, and naming; no directory should be created merely because it appears in this sketch. Generated data, browser traces, secrets, and local runtime dependencies should be excluded from source control according to the chosen project rules. This document does not authorize modifying the protected reference or deleting existing artifacts.
+Treat the current root-level packages as implementation boundaries; no additional directory should be created merely because it appears in this sketch. Generated data, browser traces, secrets, and local runtime dependencies should be excluded from source control according to the chosen project rules. This document does not authorize modifying the protected reference or deleting existing artifacts.
 
 ## 5. Incident lifecycle and workflows
 
@@ -389,13 +389,13 @@ This boundary requires actual access controls or narrowly scoped interfaces and 
 
 ### 8.6 Initial target and implementation contracts
 
-**Provisional sequencing:** develop the provider-independent controller and deterministic telemetry checks against the separate `generator/runtime/` and synthetic fixtures while the incident service and web application are built in parallel. That runtime contains an instrumented simulator/backend; it is not the incident product and does not by itself provide the complete cockpit, media pipeline, incident workflows or browser observations. Product-level checks remain `BLOCKED` until an isolated, explicitly configured target exists. Do not execute or write into the preserved starter checkout.
+**Current sequencing:** the root-level incident service, participant web app, shared contracts and testing system now provide a local synthetic vertical slice. The separately maintained `generator/runtime/` is an instrumented test asset, not the incident product. Product-level browser checks run against isolated incident-service instances; live media and stronger evaluation isolation have separate acceptance gates. Do not execute or write into the preserved starter checkout.
 
 **Requirement record, version 1 (proposed):** `{ id, version, userIntent, invariant, checkId, requiredEvidence[], unknownConditions[], policyVersion }`. Records are curated and versioned; validate IDs and evidence categories at load time. Example: FR-3.2 asks whether a selected drone's information belongs to that drone and indicates its freshness. Do not embed an injected fault name in a requirement or blind observation.
 
 **Finding record, version 1 (proposed):** `{ schemaVersion, findingId, requirementId, requirementVersion, scenarioId, runId, verdict, evidenceRefs[], ruleId, policyVersion, observedAt, uncertainty[], reproduction, modelTrace?, humanReview? }`. The evidence record must distinguish absent/unobservable evidence from an observed mismatch. `PASS` and `FAIL` need the relevant evidence; `INCONCLUSIVE` and `BLOCKED` must identify what was insufficient or unavailable. Model/provider/version and prompt/tool trace are recorded if a model actually ran; rationale is not proof of internal reasoning. Never store secrets or unredacted sensitive content merely to satisfy a field.
 
-**Tool interface (proposed, allowlisted):** `list_requirements`, `start_isolated_scenario`, `observe_participant`, `read_redacted_window`, `run_deterministic_check`, `save_evidence`, and `request_additional_observation`. Every call requires a versioned schema, authenticated controller context, permitted scenario/run IDs, bounded time/window and size, and a recorded result. The scenario starter accepts only preapproved scenario IDs and targets controlled test instances; it must not accept a bug ID or arbitrary URL/path from the agent. The actual seven tools are not yet implemented.
+**Tool interface (proposed, allowlisted):** `list_requirements`, `start_isolated_scenario`, `observe_participant`, `read_redacted_window`, `run_deterministic_check`, `save_evidence`, and `request_additional_observation`. Every call requires a versioned schema, authenticated controller context, permitted scenario/run IDs, bounded time/window and size, and a recorded result. The scenario starter accepts only preapproved scenario IDs and targets controlled test instances; it must not accept a bug ID or arbitrary URL/path from the agent. The controller now implements a scoped tool interface; consult its executable validation and tests for the actual contract rather than treating this proposed list as proof of complete coverage.
 
 **Budget and failure policy:** define `maxToolCalls`, `maxModelCalls`, `maxWallClockMs`, and `maxArtifactBytes` per investigation. Initial engineering examples such as 12 tool calls, two model calls, 60 seconds and 1 MiB are provisional, not measured service levels or approved values. Enforce limits in the controller with deadlines/cancellation and bounded streaming rather than relying on prompts. Missing dependencies produce `BLOCKED`; exhausted budget or insufficient evidence produces `INCONCLUSIVE` unless a supported violation is already established. Limits, policy and tool versions must be recorded.
 
@@ -403,11 +403,11 @@ This boundary requires actual access controls or narrowly scoped interfaces and 
 
 **Thresholds:** the existing 1,000 ms / three-interval rule is a provisional telemetry test policy, not an assignment or safety standard. Keep it configurable, versioned and validated with uncertainty boundaries and event-driven exceptions. Map coordinate tolerance requires explicit coordinate system, projection, device precision and uncertainty; no number is approved. Video requires frame-progress and identity evidence, a documented sampling interval/tolerance, and tests for static scenes before deciding freeze; a label or unchanged image alone is insufficient. These values remain open pending measurement and review.
 
-**Current contract spike:** [testing-system/](testing-system/README.md) contains draft JSON schemas for requirement, finding and budgets, proposed tool argument shapes, a minimal allowlist projection and a fixture-level freshness comparison. It uses no selected provider. It is not the controller, a schema-validation service, or a security sandbox; the seven tools, hard limits, product adapters and enforced blind boundary remain unimplemented. Its tests demonstrate only the stated fixture behavior and must not be presented as product or security verification. For the comparison of possible models, see [DecisionModelAssessment.md](DecisionModelAssessment.md).
+**Current testing package:** [testing-system/](testing-system/README.md) contains deterministic checks, browser scenarios, artifact storage, a scoped controller and provider-neutral investigation adapters. Groq GPT-OSS can be selected explicitly for synthetic investigations; model selection is per run and no automatic provider fallback is implied. These components do not establish an OS-enforced blind sandbox. For deployment constraints and exact commands see [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md); for model trade-offs see [DecisionModelAssessment.md](DecisionModelAssessment.md).
 
 ### 8.7 Blind investigation: execution and acceptance
 
-The following is a proposed implementation boundary, not a capability of the current contract spike:
+The following is the target security boundary; the current permission-restricted child and parent broker do not yet establish it:
 
 1. A privileged evaluation orchestrator selects an isolated scenario and holds its injection configuration and expected evaluation outcome. The investigator receives an opaque run reference, user goal, permitted requirements and observations; identifiers, timing, paths, tool descriptions and error messages must not disclose the injection choice.
 2. Run the investigator under a separate identity and process or container, with no access to evaluator storage, inherited credentials, unrestricted networking or administrative controls. The controller authorizes each call against its run, participant and observation window. Validate tool arguments and results, enforce schemas and budgets outside the model, and fail closed on authorization or validation errors.
@@ -452,7 +452,7 @@ Hashes detect changes only when the expected hash or signed manifest is independ
 - Bind test-control endpoints to loopback or a private test network, validate configuration and paths, keep secrets out of logs, manifests, screenshots, and prompts, and use least-privilege service identities in any production design.
 - Treat incident invitations, locations, participant identities, messages, screenshots, and traces as potentially sensitive. Apply incident/audience access checks before displaying, exporting, summarizing, or sending any content to a model.
 - Document what stays local and what could leave the machine through a hosted model API, including provider, retention settings, redaction, and data-handling limits. Do not claim compliance solely because a framework or checklist is referenced.
-- The current local starter API lacks authentication; an incident-scoped authorization layer is proposed work, not an existing protection.
+- The root-level incident service enforces incident-scoped token and audience checks in the synthetic prototype. This is separate from the reference starter API and is not a claim of production-grade identity assurance.
 
 ## 10. Dataset and generator design
 
@@ -495,7 +495,7 @@ The signature demo is a two-participant reconnect scenario: one participant disc
 
 ### 11.3 Current verification limits
 
-Generator unit and isolated worker tests exist, as does a browser-test script. The workspace documentation records that live browser/video/multi-user execution was not verified because the isolated environment was unavailable; a syntax check is not a product test. The existing browser script can reset simulator state and inject faults, so it must not be pointed at an active user stack. The product-aware agent, enforced blind boundary, and full incident workflows must not be described as completed unless separately implemented and demonstrated.
+The root-level prototype has executed controlled multi-user Chromium checks, including healthy and injected marker and older-position cases. These results establish the observed scenarios, not complete assignment coverage. Video in the demo is a prerecorded synthetic sample; field accuracy, approved timing and map tolerances, broad load and accessibility testing, and an OS-enforced blind boundary require separate evidence. Tests that reset state or inject faults must target isolated instances only.
 
 ### 11.4 Map and media tolerance validation
 
@@ -581,3 +581,30 @@ When using this document as implementation context:
 4. Keep incident authorization separate from view relevance, keep hidden injection metadata out of verdict inputs, and treat all retrieved/UI content as untrusted data.
 5. Produce reproducible checks and report `INCONCLUSIVE` or `BLOCKED` when evidence is insufficient. Never claim video, multi-user behavior, security, dataset fitness, or compliance without the relevant verification.
 6. Update the relevant contract, tests, operational instructions, and limitation notes when a decision changes. Record what was actually verified and what remains open.
+
+
+## 16. Concise design: implementation context and evaluation
+
+This section expands the rationale in [DesignDoc_Demo.docx](DesignDoc_Demo.docx). The concise document is a presentation artifact; source code, dated test results and the runbook govern current implementation claims. The current DOCX has three pages after the requested additions and needs editing before use as a submission subject to the assignment's two-page limit.
+
+### 16.1 Incident-centred product and synthetic-first approach
+
+The shared unit is an incident, not an operator's whole fleet. An owner creates an incident and shares scoped access; participants join through a browser, see authorized state, contribute point markers or messages, recover after disconnect and lose live access on closure. Two browser contexts and controlled data allow each step to be exercised repeatedly. Synthetic data and isolated local instances make fault injection reproducible without exposing real responders or operational systems. The current media sample is explicitly prerecorded and does not establish live-camera behavior.
+
+The simulator supplies the synthetic fleet; the telemetry adapter attributes and orders updates; the service manages incident-scoped event state and streams; and the browser presents the authorized picture. Versioned contracts and source/receipt timestamps preserve context. Reconnect uses an event cursor, while a position that predates the current accepted position must not silently regress it. A protected reference checkout is outside the product's runtime and write path. These are design intents and demonstrated slice behaviors, not guarantees of a complete deployment.
+
+### 16.2 Explainability and the need-to-know boundary
+
+The service applies authorization before relevance ordering. It scopes data to the incident and message audience; the UI may highlight direct or urgent messages while keeping other authorized items accessible. This ordering does not establish identity beyond the prototype's token model. Source, timestamps, connection state and uncertainty support interpretation; server acceptance, client-reported receipt and participant acknowledgement represent different events and do not establish comprehension or action.
+
+A finding links the user intent and versioned requirement to a rule, observation, verdict and uncertainty. Raw observations remain separate from derived judgments; local SHA-256 manifests support integrity checking when compared against a trusted expected hash, not signed provenance or legal compliance. An LLM's explanation documents its observable investigation, not its internal reasoning.
+
+### 16.3 Controlled evaluation and interpretation
+
+For the demonstrated marker and older-position scenarios, isolated healthy and injected cases are evaluated against the same user-facing invariant using browser and service observations. The recorded examples contain a healthy `PASS` and an injected `FAIL` for each case; these are controlled examples, not an estimate of performance in the field. One brokered synthetic model pair produced `PASS`/`INCONCLUSIVE` alongside deterministic `PASS`/`FAIL`. Retaining findings before comparison with private fault records is useful procedural separation; same-user process restrictions do not establish a secure blind evaluation.
+
+For a broader matrix, report raw confusion counts and denominators: detection recall = defective cases with supported `FAIL` divided by evaluable defective cases; false-positive rate = healthy cases with `FAIL` divided by evaluable healthy cases. State which `PASS`/`FAIL` cases are evaluable, report `INCONCLUSIVE` and `BLOCKED` counts and rates separately for healthy and defective cases, and never silently count them as correct or incorrect. Track evidence completeness, reproducibility, elapsed time, tool/model calls, tokens and cost where measured. Small samples warrant raw counts and uncertainty, not a general accuracy claim.
+
+### 16.4 Path from local demonstration to a restricted pilot
+
+Validate scenarios with responders in supervised exercises; agree on freshness, coordinate, usability and network expectations with responsible stakeholders. Integrate authorized telemetry and media sources, verify source identity and frame progress, and independently test ordering, recovery and security. Before a restricted deployment, add appropriate identity, encryption, durable storage and recovery, monitoring, retention controls and a separately authorized closed-history policy. Measure end-to-end latency, join success, task completion, recovery and false alarms under representative conditions. Operational use requires independent field, safety, security and stakeholder approval; this is a future path, not an assignment requirement or a present certification.

@@ -698,3 +698,30 @@
 - Failed initial snapshot now clears the token and stream before retry; online cannot reopen a stream from an error state. Scoped acknowledgement in-flight state to incident, token and message; ignored late receipt confirmations for other sessions.
 - Converted state.mjs from mixed Windows-1252 to valid UTF-8, and reject nonnumeric/negative stationary timestamps before rendering. Removed duplicate video CSS and clarified video headings. Video timer was already started only while joined.
 - All five Windows suites passed with no skips: 6/6, 25/25, 16/16, 87/87, 50/50. Controlled defect demo produced expected PASS/FAIL pairs; historical offline model report verified hashes. GitHub Actions on updated changes is not yet verified.
+
+
+## Video-demo frontend and local deployment review
+
+- Visually reviewed synthetic pre-join and joined pages in Chromium at 1440px and 390px; improved controls, contrast, headings, keyboard focus visibility, status badges, responsive form layouts and timestamp display. Join controls hide after joining. No horizontal scrolling observed. Added browser coverage at 320, 390 and 1440px for labels, minimum control height, joined state and horizontal overflow. This is not a full accessibility audit.
+- Added a loopback-only demo launcher with graceful quit and tested its readiness and shutdown. Updated the demo runbook and README. The local synthetic service is not a production or public deployment.
+- GitHub Actions run 49583987727 passed for pushed commit 17e4c6e (prior to these local frontend changes). Windows tests after the local changes: incident-service 26/26, incident-web 16/16, testing-system 88/88, no skips. No hosted-model calls.
+
+
+## 2026-12-15T22:01+05:30 — Documentation sync & full five-suite host verification
+
+- Verified all five package suites on Windows (`Node v25.9.0`, `Chromium 160.0.8195.19`, 0 failed, 0 skipped, **187/187** total):
+  - `cd shared-contracts; npm test` → exit `0`, **6/6 passed** (`216.0453 ms`).
+  - `cd incident-service; npm test` → exit `0`, **27/27 passed** (`5525.8858 ms`).
+  - `cd incident-web; npm test` → exit `0`, **16/16 passed** (`389.6184 ms`).
+  - `cd testing-system; npm test` → exit `0`, **88/88 passed** (`28805.2274 ms`).
+  - `cd generator; npm test` → exit `0`, **50/50 passed** (`36656.3886 ms`).
+- Updated [SUBMISSION_DRAFT.md](SUBMISSION_DRAFT.md) and [ExecutionLog.md](ExecutionLog.md) to match current suite counts (`6/6`, `27/27`, `16/16`, `88/88`, `50/50`). Left `DesignDoc.md`, `Tasks.md`, `DecisionModelAssessment.md`, `DecisionsPlanned.md`, and `flytbase-ahc-swe-qa-hackathon/` untouched.
+
+
+## Backend explainability and test-logic audit
+
+- Source freshness for participant positions and markers now considers original source and service receipt timestamps; missing, negative, future or inconsistent timing is unknown in the UI, with reason and source/receipt times. Backend five-state output maps uncertain participant freshness to unavailable with an explicit uncertainty reason. The thresholds and shared-clock assumptions remain provisional, not a measured bound.
+- Fixed oracle evidence validation: target sequence must exist exactly; observed sequence ahead of source, unknown connection, absent clock uncertainty, invalid thresholds, invalid coordinates or invalid time yield INCONCLUSIVE. Longitude error wraps across the antimeridian. Video progress/freeze classification requires a measured 1-second observation window. Full deterministic finding/reasons are retained in hashed artifacts; inconclusive or blocked outcomes are excluded from binary correctness/agreement.
+- Added rollback of in-memory incident, deduplication and join-retry state when persistence fails, returning 503; a retried join after restart no longer returns success with a missing token. Unexpected HTTP errors are sanitized. The local JSON store still has scalability and filesystem-race limitations.
+- The stale-reconnect scenario now reports INCONCLUSIVE without a measured clock bound; earlier conclusive claims are superseded. The deliberate stale fault was updated to alter both timestamps so it continues to simulate source-time corruption. Refreshed the two-page PDF and checked page 2 visually.
+- Latest sandbox: contracts 7/7; service 27 pass/1 skipped junction; UI 16/16; testing-system 75 pass/13 browser skips. Afterward host Chromium/evaluation focused tests passed 21/21 with no skips; the two controlled marker and position pairs returned expected PASS/FAIL and the offline model evidence hashes verified. Revised changes are uncommitted and not run on GitHub.

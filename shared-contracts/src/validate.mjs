@@ -14,16 +14,30 @@ export function computeFreshnessState({ lastUpdateUtcMs, connectionStatus = 'con
   if (connectionStatus === 'disconnected' || connectionStatus === 'reconnecting') {
     return { state: 'disconnected', reason: 'viewer-connection-lost' };
   }
+  if (connectionStatus !== 'connected') return { state: 'unknown', reason: 'connection-status-unknown' };
   if (lastUpdateUtcMs === null || lastUpdateUtcMs === undefined) {
     return { state: 'unavailable', reason: 'no-update-recorded' };
   }
-  if (!Number.isSafeInteger(lastUpdateUtcMs) || !Number.isSafeInteger(nowUtcMs) || nowUtcMs < lastUpdateUtcMs) {
+  if (!Number.isSafeInteger(lastUpdateUtcMs) || lastUpdateUtcMs < 0 || !Number.isSafeInteger(nowUtcMs) || nowUtcMs < 0 || nowUtcMs < lastUpdateUtcMs) {
     return { state: 'unknown', reason: uncertainty || 'clock-or-timestamp-uncertain' };
   }
   const ageMs = nowUtcMs - lastUpdateUtcMs;
   if (ageMs <= PROVISIONAL_THRESHOLDS_MS.liveMaxAgeMs) return { state: 'live', reason: uncertainty || null };
   if (ageMs <= PROVISIONAL_THRESHOLDS_MS.delayedMaxAgeMs) return { state: 'delayed', reason: uncertainty || `age-${ageMs}ms` };
   return { state: 'stale', reason: uncertainty || `age-${ageMs}ms` };
+}
+
+/** Source and receipt clocks are provisional; missing or inconsistent timing is not live. */
+export function computeSourceFreshness({ sourceTimestampUtcMs, receivedAtUtcMs, connectionStatus = 'connected', nowUtcMs = Date.now(), uncertainty = null }) {
+  if (connectionStatus !== 'connected') return computeFreshnessState({ lastUpdateUtcMs: receivedAtUtcMs, connectionStatus, nowUtcMs, uncertainty });
+  if (receivedAtUtcMs === null || receivedAtUtcMs === undefined) return { state: 'unavailable', reason: 'no-update-recorded' };
+  if (typeof uncertainty === 'string' && uncertainty.includes('source-timestamp-missing')) return { state: 'unknown', reason: 'source-timestamp-missing' };
+  if (!Number.isSafeInteger(sourceTimestampUtcMs) || sourceTimestampUtcMs < 0
+    || !Number.isSafeInteger(receivedAtUtcMs) || receivedAtUtcMs < 0
+    || sourceTimestampUtcMs > receivedAtUtcMs || !Number.isSafeInteger(nowUtcMs) || receivedAtUtcMs > nowUtcMs) {
+    return { state: 'unknown', reason: 'clock-or-timestamp-uncertain' };
+  }
+  return computeFreshnessState({ lastUpdateUtcMs: sourceTimestampUtcMs, connectionStatus, nowUtcMs, uncertainty });
 }
 
 const ID_RE = /^[A-Za-z0-9._-]{1,80}$/;

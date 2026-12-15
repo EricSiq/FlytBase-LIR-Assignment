@@ -5,7 +5,7 @@ The optional incident-service synthetic fleet uses the copied simulator `World` 
 From the workspace root, start an isolated local service with:
 
 ```powershell
-node --input-type=module -e "import {createIncidentServer} from './incident-service/src/server.mjs'; const s=createIncidentServer({INCIDENT_ENABLE_SYNTHETIC_DRONES:'true',INCIDENT_ENABLE_SYNTHETIC_VIDEO:'true'}); const a=await s.start(); console.log('http://'+a.host+':'+a.port); process.on('SIGINT',async()=>{await s.close();process.exit(0)});"
+node incident-service/src/demo.mjs
 ```
 
 Create an incident through the local API and join it with an authorized invitation. Do not share invite or participant tokens. The `testing-system/tests/synthetic-drone.test.mjs` file demonstrates an automated two-participant setup.

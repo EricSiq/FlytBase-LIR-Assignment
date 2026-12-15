@@ -16,6 +16,7 @@ const STATIC_UI_FILES = new Map([
   ['/src/client.mjs', { path: join(REPO_ROOT, 'incident-web/src/client.mjs'), type: 'application/javascript; charset=utf-8' }],
   ['/src/synthetic-video-player.mjs', { path: join(REPO_ROOT, 'incident-web/src/synthetic-video-player.mjs'), type: 'application/javascript; charset=utf-8' }],
   ['/src/state.mjs', { path: join(REPO_ROOT, 'incident-web/src/state.mjs'), type: 'application/javascript; charset=utf-8' }],
+  ['/generator/src/demo-presets.mjs', { path: join(REPO_ROOT, 'generator/src/demo-presets.mjs'), type: 'application/javascript; charset=utf-8' }],
   ['/shared-contracts/src/validate.mjs', { path: join(REPO_ROOT, 'shared-contracts/src/validate.mjs'), type: 'application/javascript; charset=utf-8' }],
 ]);
 
@@ -63,7 +64,7 @@ async function readJsonBody(req) {
 /**
  * Creates an isolated, loopback-only incident-service HTTP/SSE server.
  */
-export function createIncidentServer(rawEnv = process.env, { videoFactory = createSyntheticVideoSamples } = {}) {
+export function createIncidentServer(rawEnv = process.env, { videoFactory = createSyntheticVideoSamples, enableDemoJoinPresets = false } = {}) {
   const config = loadConfig(rawEnv);
   const targetNonce = rawEnv.INCIDENT_TARGET_NONCE || randomBytes(16).toString('hex');
   const store = createIncidentStore(config.dataDir, config.testRoot);
@@ -72,6 +73,7 @@ export function createIncidentServer(rawEnv = process.env, { videoFactory = crea
   let droneSource = null;
   let syntheticVideos = null;
   const manager = createIncidentManager(store, { defectMode: rawEnv.INCIDENT_TEST_DEFECT || null, nowMs, getDroneTelemetry: () => droneSource?.snapshot() ?? null });
+  let demoJoinPresets = null;
   let ready = false;
   let boundPort = null;
   let startup = null;
@@ -83,6 +85,7 @@ export function createIncidentServer(rawEnv = process.env, { videoFactory = crea
   }
 
   const server = createServer(async (req, res) => {
+    try {
     const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
     const path = parsedUrl.pathname;
     if (req.method === 'GET' && STATIC_UI_FILES.has(path)) {
@@ -97,6 +100,19 @@ export function createIncidentServer(rawEnv = process.env, { videoFactory = crea
     }
     if (req.method === 'GET' && path === '/readyz') {
       return sendJson(res, ready ? 200 : 503, { status: ready ? 'ready' : 'not-ready', mode: config.envMode, syntheticOnly: config.syntheticOnly, port: boundPort });
+    }
+    if (req.method === 'GET' && path === '/demo/join-presets' && enableDemoJoinPresets) {
+      const allowedHost = `127.0.0.1:${boundPort}`;
+      if (req.headers.host !== allowedHost || req.headers['x-demo-request'] !== '1' || (req.headers.origin && req.headers.origin !== `http://${allowedHost}`)) {
+        return sendJson(res, 403, { error: 'demo-request-refused' });
+      }
+      if (!demoJoinPresets) {
+        const created = manager.createIncident({ title: 'Synthetic incident demo', ownerName: 'Demo coordinator' });
+        if (created.status !== 201) return sendJson(res, 503, { error: 'demo-incident-unavailable' });
+        const { incidentId, inviteToken } = created.body;
+        demoJoinPresets = ['Crew A', 'Crew B', 'Drone operator'].map((name) => ({ label: name, participantName: name, incidentId, inviteToken }));
+      }
+      return sendJson(res, 200, { presets: demoJoinPresets });
     }
     if (req.method === 'POST' && path === '/v1/incidents') {
       const body = await readJsonBody(req);
@@ -173,6 +189,10 @@ export function createIncidentServer(rawEnv = process.env, { videoFactory = crea
     }
 
     return sendJson(res, 404, { error: 'not-found' });
+    } catch {
+      if (res.headersSent) res.destroy();
+      else sendJson(res, 500, { error: 'internal-service-error' });
+    }
   });
 
   async function startInternal() {

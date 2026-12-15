@@ -50,7 +50,8 @@ test('two sessions preserve source/time context, uncertainty, and strict event o
     })).json();
     assert.equal(view.latestSeq, 3);
     assert.deepEqual(view.missedEvents.map((e) => e.seq), [1, 2, 3]);
-    assert.equal(view.participants[1].freshness.state, 'live');
+    assert.equal(view.participants[1].freshness.state, 'unavailable'); // Product contract has five states; uncertainty is explicit.
+    assert.equal(view.participants[1].freshness.uncertainty, 'source-timestamp-missing');
     assert.equal(view.participants[0].freshness.state, 'unavailable');
   } finally {
     await srv.close();

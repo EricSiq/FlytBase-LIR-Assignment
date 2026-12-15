@@ -22,6 +22,7 @@ export const DEFAULT_SYNTHETIC_CASES = Object.freeze([
     displayedState: 'live',
     lastUpdateUtcMs: 10000,
     observedAtUtcMs: 12000,
+    clockUncertaintyMs: 0, // Synthetic fixture uses a single invented clock.
     events: [{ seq: 1 }, { seq: 3 }],
   }),
   Object.freeze({
@@ -38,6 +39,7 @@ export const DEFAULT_SYNTHETIC_CASES = Object.freeze([
     displayedState: 'live',
     lastUpdateUtcMs: 10000,
     observedAtUtcMs: 28000,
+    clockUncertaintyMs: 0,
     events: [{ seq: 1 }, { seq: 4 }],
   }),
   Object.freeze({
@@ -54,6 +56,7 @@ export const DEFAULT_SYNTHETIC_CASES = Object.freeze([
     displayedState: 'live',
     lastUpdateUtcMs: 10000,
     observedAtUtcMs: 12000,
+    clockUncertaintyMs: 0,
     events: [{ seq: 1 }, { seq: 5 }],
   }),
 ]);
@@ -137,6 +140,7 @@ export async function runScopedInvestigationWorkflow({
             lastUpdateUtcMs: c.lastUpdateUtcMs,
             observedAtUtcMs: c.observedAtUtcMs,
             connectionStatus: c.connectionStatus,
+            clockUncertaintyMs: c.clockUncertaintyMs ?? null,
           });
           return { verdict: deterministicFinding.verdict, evidenceRefs: deterministicFinding.evidenceRefs };
         },

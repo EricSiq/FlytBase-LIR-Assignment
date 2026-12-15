@@ -3,7 +3,7 @@ import {
   CONTRACT_VERSION,
   PROVISIONAL_THRESHOLDS_MS,
   assertIncidentScope,
-  computeFreshnessState,
+  computeSourceFreshness,
   isMessageVisibleTo,
   validateFreshnessView,
   validateMarkerEvent,
@@ -50,8 +50,9 @@ function resolveTimestampWithUncertainty(rawSourceTs, nowUtcMs, explicitUncertai
 }
 
 function computeParticipantFreshness(participant, nowUtcMs) {
-  const f = computeFreshnessState({
-    lastUpdateUtcMs: participant.lastPosition?.receivedAtUtcMs ?? null,
+  const f = computeSourceFreshness({
+    sourceTimestampUtcMs: participant.lastPosition?.sourceTimestampUtcMs ?? null,
+    receivedAtUtcMs: participant.lastPosition?.receivedAtUtcMs ?? null,
     connectionStatus: 'connected',
     nowUtcMs,
     uncertainty: participant.lastPosition?.uncertainty ?? null,
@@ -77,6 +78,29 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
   let cachedState = null;
   const dedupIndex = new Map(); // incidentId -> Map<dedupKey, event>
   const joinRetryTokens = new Map(); // `${incidentId}:join:${clientEventId}` -> participantToken
+
+  class PersistenceFailure extends Error {}
+  function persist(state) {
+    try { store.saveAll(state); } catch { throw new PersistenceFailure('incident-persistence-failed'); }
+  }
+  function transactional(operation) {
+    return (...args) => {
+      const before = structuredClone(getState());
+      const retryTokensBefore = new Map(joinRetryTokens);
+      try { return operation(...args); }
+      catch (error) {
+        if (!(error instanceof PersistenceFailure)) throw error;
+        cachedState = before;
+        dedupIndex.clear();
+        for (const inc of Object.values(before.incidents ?? {})) {
+          dedupIndex.set(inc.incidentId, new Map((inc.events ?? []).filter((event) => event.dedupKey).map((event) => [event.dedupKey, event])));
+        }
+        joinRetryTokens.clear();
+        for (const [key, value] of retryTokensBefore) joinRetryTokens.set(key, value);
+        return { status: 503, body: { error: 'incident-persistence-failed' } };
+      }
+    };
+  }
 
   function getState() {
     if (!cachedState) {
@@ -109,7 +133,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
   function visibleMarkersFor(incident, participantId, sinceSeq = null) {
     if (defectMode === 'stale-as-live-after-reconnect' && sinceSeq !== null && sinceSeq > 0) {
       const rewrittenAt = nowMs();
-      return incident.markers.map((m) => ({ ...m, receivedAtUtcMs: rewrittenAt }));
+      return incident.markers.map((m) => ({ ...m, createdAtUtcMs: rewrittenAt, receivedAtUtcMs: rewrittenAt }));
     }
     if (defectMode !== 'suppress-marker-for-part-3' || participantId !== 'part-3') return incident.markers;
     return incident.markers.slice(0, 1);
@@ -222,7 +246,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
       messages: [],
       events: [],
     };
-    store.saveAll(state);
+    persist(state);
 
     return {
       status: 201,
@@ -267,6 +291,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
         return { status: 409, body: { error: 'client-event-id-conflict' } };
       }
       const recoveredToken = joinRetryTokens.get(`${incidentId}:join:${clientEventId}`) ?? null;
+      if (!recoveredToken) return { status: 409, body: { error: 'join-retry-token-unavailable' } };
       return {
         status: 200,
         body: {
@@ -306,7 +331,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
       uncertainty: null,
       payload: participant,
     });
-    store.saveAll(state);
+    persist(state);
     broadcast(incidentId, 'participant_joined', { ...participant, seq: ev.seq }, ev.seq);
 
     return {
@@ -461,7 +486,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
       payload: posRecord,
     });
     participant.lastPosition = { ...posRecord, seq: ev.seq };
-    store.saveAll(auth.state);
+    persist(auth.state);
     broadcast(incidentId, 'participant_position', ev, ev.seq);
 
     return { status: 201, body: { ...ev, deduplicated: false } };
@@ -514,7 +539,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
     });
     const storedMarker = { ...valid.value, seq: ev.seq, receivedAtUtcMs: now };
     auth.incident.markers.push(storedMarker);
-    store.saveAll(auth.state);
+    persist(auth.state);
     broadcast(incidentId, 'marker_added', storedMarker, ev.seq);
 
     return { status: 201, body: { ...storedMarker, deduplicated: false } };
@@ -581,7 +606,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
     const storedMsg = { ...valid.value, seq: ev.seq, receivedAtUtcMs: now, delivery: { recipientIds, received: {}, acknowledged: {} } };
     if (!Array.isArray(auth.incident.messages)) auth.incident.messages = [];
     auth.incident.messages.push(storedMsg);
-    store.saveAll(auth.state);
+    persist(auth.state);
     broadcast(incidentId, 'message_added', storedMsg, ev.seq);
 
     return { status: 201, body: { ...messageForViewer(storedMsg, auth.session.participantId), deduplicated: false } };
@@ -605,12 +630,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
     const payload = { messageId, senderId: message.actorId, recipientId, receivedAtUtcMs: now };
     const eventKind = isReceipt ? 'message_receipt' : 'message_acknowledgement';
     const event = appendEvent(auth.incident, { kind: eventKind, actorId: recipientId, clientEventId: null, sourceTimestampUtcMs: now, receivedAtUtcMs: now, uncertainty: null, payload });
-    try { store.saveAll(auth.state); } catch {
-      delete message.delivery[field][recipientId];
-      auth.incident.events.pop();
-      auth.incident.nextSeq -= 1;
-      return { status: 503, body: { error: 'receipt-not-persisted' } };
-    }
+    persist(auth.state);
     broadcast(incidentId, eventKind, { ...payload, seq: event.seq }, event.seq);
     return { status: 201, body: { status, deduplicated: false } };
   }
@@ -635,7 +655,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
       uncertainty: null,
       payload: { closedAtUtcMs: now },
     });
-    store.saveAll(auth.state);
+    persist(auth.state);
     closeAllSubscribers(incidentId, 'incident-closed');
 
     return { status: 200, body: { incidentId, status: 'closed', closedAtUtcMs: now } };
@@ -712,16 +732,16 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
   }
 
   return {
-    createIncident,
-    joinIncident,
+    createIncident: transactional(createIncident),
+    joinIncident: transactional(joinIncident),
     getIncident,
     getHistory,
-    updatePosition,
-    addMarker,
-    addMessage,
-    acknowledgeMessage,
+    updatePosition: transactional(updatePosition),
+    addMarker: transactional(addMarker),
+    addMessage: transactional(addMessage),
+    acknowledgeMessage: transactional(acknowledgeMessage),
     publishDroneTelemetry,
-    closeIncident,
+    closeIncident: transactional(closeIncident),
     openStream,
     closeAllStreams,
   };

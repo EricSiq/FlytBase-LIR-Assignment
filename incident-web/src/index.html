@@ -5,34 +5,105 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Live Incident Response (Isolated Slice)</title>
   <style>
-    body { margin: 0; font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; }
-    .lir-shell { max-width: 960px; margin: 0 auto; padding: 12px; }
-    .lir-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .lir-join form { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
-    .lir-join input, .lir-join button { min-height: 44px; padding: 8px 12px; font-size: 16px; }
-    .synthetic-video-panel { max-width: 936px; margin: 0 auto 12px; }
-    .synthetic-video-panel video { width: 100%; max-width: 480px; background: #020617; }
-    .lir-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
-    .lir-panel { background: #1e293b; border-radius: 8px; padding: 12px; }
-    .badge { padding: 2px 6px; border-radius: 4px; font-size: 12px; text-transform: uppercase; }
-    .badge-live { background: #15803d; }
-    .badge-delayed { background: #b45309; }
-    .badge-stale, .badge-disconnected { background: #b91c1c; }
-    .badge-unavailable, .badge-unknown { background: #475569; }
+    :root { color-scheme: dark; --border: #273449; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; font: 16px/1.5 Inter, ui-sans-serif, system-ui, sans-serif; background: #0d1724; color: #edf2fa; }
+    .lir-shell { max-width: 1440px; margin: 0 auto; padding: 28px clamp(16px, 3vw, 40px); }
+    .lir-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 0 22px; margin-bottom: 24px; border-bottom: 1px solid #344454; }
+    h1 { font-size: clamp(1.65rem, 3vw, 2.25rem); line-height: 1.15; font-weight: 700; letter-spacing: -.02em; margin: 4px 0; overflow-wrap: anywhere; }
+    h2 { font-size: 1.05rem; letter-spacing: -.015em; line-height: 1.3; margin: 0 0 12px; }
+    h3 { font-size: 1rem; margin: 16px 0 6px; color: #dce7f6; }
+    p { margin: 8px 0; }
+    a { color: #92c9ff; text-underline-offset: 3px; }
+    a:hover { color: #d6ebff; }
+    .conn-badge, .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: .75rem; font-weight: 700; background: #40516b; color: #fff; }
+    .conn-badge[data-connection-badge="connected"], .badge-live { background: #176846; }
+    .conn-badge[data-connection-badge="reconnecting"], .badge-delayed { background: #875100; }
+    .conn-badge[data-connection-badge="not-joined"], .conn-badge[data-connection-badge="joining"] { background: #40516b; }
+    .conn-badge[data-connection-badge="disconnected"], .conn-badge[data-connection-badge="closed"], .badge-stale, .badge-disconnected, .badge-urgent { background: #a12c36; }
+    .badge-unavailable, .badge-unknown { background: #40516b; }
+    .lir-panel, .lir-join { min-width: 0; overflow-wrap: anywhere; background: #162332; border: 1px solid #344454; border-radius: 8px; padding: 22px; }
+    .lir-join { margin-bottom: 20px; }
+    .lir-join form, #marker-form, #message-form { display: grid; gap: 10px; }
+    label { display: grid; gap: 4px; min-width: 0; font-size: .875rem; font-weight: 600; color: #d9e3f2; }
+    input, select, button { font: inherit; min-height: 44px; border-radius: 8px; }
+    input, select { min-width: 0; width: 100%; padding: 10px 12px; color: #f1f5f9; background: #0b1220; border: 1px solid #3a4960; }
+    input::placeholder { color: #a3b2c7; opacity: 1; }
+    button { padding: 9px 14px; color: #102331; background: #b7d3e4; border: 1px solid #b7d3e4; font-weight: 700; cursor: pointer; }
+    button:hover:not(:disabled) { background: #d3e7f1; }
+    button:disabled, input:disabled, select:disabled { opacity: .58; cursor: not-allowed; }
+    :focus-visible { outline: 3px solid #ffcf70; outline-offset: 3px; }
+    .lir-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+    .scope-note, .uncertainty, .relevance-reason { color: #bdcad6; font-size: .87rem; line-height: 1.55; }
+    .error-banner { padding: 12px; background: #73232c; border-radius: 8px; }
+    .lir-panel ul, .lir-panel ol { padding-left: 22px; }
+    .lir-panel li { line-height: 1.6; }
+    .lir-panel li + li { margin-top: 8px; }
+    .synthetic-video-panel { max-width: 1360px; margin: 0 auto 28px; }
+    .synthetic-video-panel summary { cursor: pointer; font-weight: 700; color: #f4f8fb; }
+    .synthetic-video-panel video { display: block; width: 100%; max-width: 720px; background: #020617; border: 1px solid var(--border); border-radius: 8px; }
+    #incident-briefing { border-left: 4px solid #83b6cf; }
+    #incident-briefing ul { margin-top: 4px; margin-bottom: 8px; }
     @media (min-width: 768px) {
-      .lir-join form { flex-direction: row; }
-      .lir-grid { grid-template-columns: 1fr 1fr; }
+      .lir-join form { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; }
+      .lir-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #marker-form, #message-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #marker-form label:first-child, #marker-form button, #message-form input, #message-form button { grid-column: 1 / -1; }
+    }
+    @media (max-width: 767px) { .lir-panel, .lir-join { padding: 17px; } .lir-shell { padding-top: 18px; } .synthetic-video-panel { margin: 0 16px 20px; } }
+    .drone-selected { margin: 16px 0 8px; color: #bdcad6; font-size: .875rem; }
+    .telemetry-readout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid #344454; border-radius: 6px; overflow: hidden; background: #101c29; }
+    .telemetry-readout p { margin: 0; padding: 12px 14px; color: #bdcad6; font-size: .875rem; overflow-wrap: anywhere; }
+    .telemetry-readout strong { color: #f2f7fa; font-size: 1rem; font-variant-numeric: tabular-nums; }
+    .telemetry-position { grid-column: 1 / -1; border-bottom: 1px solid #344454; }
+    .telemetry-readout p + p + p { border-left: 1px solid #344454; }
+    .telemetry-time { display: block; margin-top: 4px; color: #bdcad6; font-size: .8rem; }
+    .map-frame { position: relative; overflow: hidden; background: #263746; border: 1px solid #526373; border-radius: 6px; aspect-ratio: 768 / 320; }
+    .map-frame svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+    .map-tile-fallback { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 16px; text-align: center; color: #eff5f8; }
+    .map-point { stroke: white; stroke-width: 2; fill: #173c65; }
+    .map-participant { fill: #704187; } .map-marker { fill: #965a13; }
+    .map-point-symbol { fill: white; font: bold 12px system-ui, sans-serif; pointer-events: none; }
+    .map-attribution, .map-empty { font-size: .8rem; color: #bdcad6; }
+    .closure-banner { padding: 12px; border: 1px solid #83b6cf; border-radius: 8px; background: #162332; }
+    .connection-notice { padding: 12px 16px; border: 1px solid #c9984f; border-radius: 8px; background: #503b20; color: #fff4dd; }
+    .demo-presets { margin: 0 0 18px; padding: 15px 16px; border: 1px solid #527286; border-radius: 8px; background: #1b3040; }
+    .demo-presets summary { cursor: pointer; font-weight: 700; color: #e5f4fa; }
+    .demo-presets[open] summary { margin-bottom: 10px; }
+    .demo-presets p { max-width: 68ch; }
+    .demo-presets label { margin: 12px 0; }
+    .demo-presets code { display: inline-block; padding: 2px 5px; border-radius: 4px; background: #101c29; color: #e3f2f8; overflow-wrap: anywhere; }
+    .demo-presets button { margin-top: 4px; }
+    .header-actions { color: #bdcad6; font-size: .875rem; }
+    .header-actions button { background: transparent; color: #dcecf5; border-color: #7893a5; }
+    .header-actions button:hover:not(:disabled) { background: #263e50; }
+    #incident-briefing { background: #1a2a39; }
+    #map-panel { border-color: #526b7d; }
+    .lir-panel h2 { color: #f4f8fb; }
+    .lir-panel ul:has(> li:only-child) { overflow-wrap: anywhere; }
+    #marker-status:not(:empty), #message-status:not(:empty) { padding: 8px 10px; border-left: 3px solid #83b6cf; background: #203747; border-radius: 0 4px 4px 0; }
+    #quick-join-presets { max-width: 340px; margin: 14px 0; }
+    #quick-join-presets .scope-note { margin-bottom: 0; }
+    .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    #message-list li[data-urgency="urgent"], #message-list li:has([data-ack-message]) { border-left: 3px solid #e9a05f; padding-left: 10px; }
+    @media (max-width: 360px) { .telemetry-readout { grid-template-columns: 1fr; } .telemetry-position { grid-column: auto; } .telemetry-readout p + p + p { border-left: 0; border-top: 1px solid #344454; } }
+    @media (min-width: 768px) { #incident-briefing { grid-column: 1 / -1; } .lir-grid { align-items: stretch; } }
+    @media (min-width: 1050px) {
+      #incident-briefing { display: grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 32px; }
+      #incident-briefing h3 { margin-top: 0; }
+      #incident-briefing .briefing-section { border-left: 1px solid var(--border); padding-left: 24px; min-width: 0; }
     }
   </style>
 </head>
 <body>
   <div id="app"></div>
-  <section id="synthetic-video-panel" class="lir-panel synthetic-video-panel" aria-labelledby="synthetic-video-heading" hidden>
-    <h2 id="synthetic-video-heading">Prerecorded synthetic sample</h2>
-    <p>Prerecorded local test sample only; not a live drone camera or a view of the incident.</p>
+  <details id="synthetic-video-panel" class="lir-panel synthetic-video-panel" aria-labelledby="synthetic-video-heading" hidden>
+    <summary id="synthetic-video-heading">Synthetic video sample (prerecorded)</summary>
+    <p>Prerecorded test footage; not a live view of the incident.</p>
     <video id="synthetic-video" controls muted playsinline loop aria-label="Selected drone synthetic sample"></video>
     <p id="synthetic-video-status" role="status">Sample unavailable; frame progress unknown.</p>
-  </section>
+  </details>
   <script type="module" src="/src/app.mjs"></script>
 </body>
 </html>

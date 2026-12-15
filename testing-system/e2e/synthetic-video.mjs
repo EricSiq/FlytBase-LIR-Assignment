@@ -46,18 +46,22 @@ export async function runSyntheticVideoProbe({ pwModuleUrl } = {}) {
         v.src = src;
         await v.play();
         await new Promise((resolve) => setTimeout(resolve, 800));
+        const beforeAt = performance.now();
         const before = v.getVideoPlaybackQuality?.().totalVideoFrames;
         await new Promise((resolve) => setTimeout(resolve, 1200));
         const after = v.getVideoPlaybackQuality?.().totalVideoFrames;
+        const afterAt = performance.now();
         v.pause();
         await new Promise((resolve) => setTimeout(resolve, 300));
+        const frozenBeforeAt = performance.now();
         const frozenBefore = v.getVideoPlaybackQuality?.().totalVideoFrames;
         await new Promise((resolve) => setTimeout(resolve, 1200));
         const frozenAfter = v.getVideoPlaybackQuality?.().totalVideoFrames;
-        return { before, after, frozenBefore, frozenAfter };
+        const frozenAfterAt = performance.now();
+        return { before, after, frozenBefore, frozenAfter, progressWindowMs: afterAt - beforeAt, frozenWindowMs: frozenAfterAt - frozenBeforeAt };
       }, { src: `${origin}/${name}.mp4` });
       const base = { mediaSourceAvailable: true, expectedFeedId: name, observedFeedId: name, statusBadge: 'live' };
-      results[name] = { frames, progressing: evaluateVideoFeedCase({ ...base, decodedFramesBefore: frames.before, decodedFramesAfter: frames.after }).verdict, pausedDisplayedLive: evaluateVideoFeedCase({ ...base, decodedFramesBefore: frames.frozenBefore, decodedFramesAfter: frames.frozenAfter }).verdict };
+      results[name] = { frames, progressing: evaluateVideoFeedCase({ ...base, decodedFramesBefore: frames.before, decodedFramesAfter: frames.after, observationWindowMs: frames.progressWindowMs }).verdict, pausedDisplayedLive: evaluateVideoFeedCase({ ...base, decodedFramesBefore: frames.frozenBefore, decodedFramesAfter: frames.frozenAfter, observationWindowMs: frames.frozenWindowMs }).verdict };
     }
     return { status: 'OK', results, scope: 'synthetic-local-fixture-only' };
   } catch {

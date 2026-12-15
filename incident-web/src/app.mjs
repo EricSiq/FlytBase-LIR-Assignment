@@ -1,6 +1,7 @@
 import { createSyntheticVideoPlayer } from './synthetic-video-player.mjs';
 import { acknowledgeMessage, confirmMessage, connectIncidentStream, fetchIncidentHistory, fetchIncidentState, joinIncident, postSharedMarker, sendMessage } from './client.mjs';
 import { applyMarkerEvent, applyMessageEvent, applyMessageReceipt, applyMessageAcknowledgement, applySnapshot, applyHistoryPage, createInitialViewState, renderParticipantView } from './state.mjs';
+import { DEMO_PRESETS } from '../../generator/src/demo-presets.mjs';
 
 const root = document.getElementById('app');
 const samplePlayer = createSyntheticVideoPlayer({ panel: document.getElementById('synthetic-video-panel'), video: document.getElementById('synthetic-video'), status: document.getElementById('synthetic-video-status') });
@@ -15,6 +16,9 @@ const receiptQueue = new Map();
 const acknowledgementsInFlight = new Set();
 const boundEvents = new WeakMap();
 let interactionPatchPending = false;
+let quickJoinPresets = [];
+let quickJoinSelection = '';
+let quickJoinInitialized = false;
 function bindOnce(element, type, handler) {
   if (!element) return;
   let events = boundEvents.get(element);
@@ -29,7 +33,23 @@ function stopFreshnessTimer() {
 // Update around the focused control without detaching it; native selects and
 // number-input editing state cannot be restored after replacing the node.
 function patchAroundActive(current, replacement, active) {
-  if (current === active) return;
+  if (current === active) {
+    if (current.tagName === 'SELECT') {
+      const selected = current.value;
+      const desired = [...replacement.options];
+      for (let i = 0; i < desired.length; i++) {
+        let option = current.options[i];
+        if (!option) { option = document.createElement('option'); current.add(option); }
+        option.value = desired[i].value;
+        option.textContent = desired[i].textContent;
+        option.disabled = desired[i].disabled;
+      }
+      while (current.options.length > desired.length) current.remove(current.options.length - 1);
+      if ([...current.options].some((option) => option.value === selected && !option.disabled)) current.value = selected;
+      else current.value = replacement.value;
+    }
+    return;
+  }
   if (current.nodeType === 1 && replacement.nodeType === 1) {
     for (const attribute of [...current.attributes]) if (!replacement.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
     for (const attribute of replacement.attributes) if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
@@ -173,6 +193,7 @@ window.addEventListener('online', () => {
 
 function render() {
   if (!root) return;
+  const presetOpen = root.querySelector('.demo-presets')?.open ?? false;
   const active = document.activeElement;
   const focusedForm = ['message-form', 'marker-form'].includes(active?.form?.id) ? active.form.id : null;
   const focusedName = focusedForm ? active.name : null;
@@ -187,7 +208,16 @@ function render() {
     try { patchAroundActive(root, template.content, active); interactionPatchPending = true; }
     catch { root.innerHTML = markup; interactionPatchPending = false; }
   } else { root.innerHTML = markup; interactionPatchPending = false; }
+  const presetPanel = root.querySelector('.demo-presets');
+  if (presetPanel) presetPanel.open = presetOpen;
   samplePlayer.sync(view, activeToken);
+  bindOnce(document.getElementById('copy-incident-id'), 'click', async () => {
+    const incidentId = view.incidentId;
+    let copyStatus;
+    try { await navigator.clipboard.writeText(incidentId); copyStatus = 'Incident ID copied.'; }
+    catch { copyStatus = 'Could not copy. Select the incident ID above.'; }
+    if (view.joinStatus === 'joined' && view.incidentId === incidentId) { view = { ...view, copyStatus }; render(); }
+  });
   if (focusedDroneSelection) root.querySelector('#drone-selection')?.focus({ preventScroll: true });
   if (focusedHistory) root.querySelector('#history-load')?.focus({ preventScroll: true });
   if (focusedAcknowledgement) {
@@ -203,7 +233,46 @@ function render() {
     view = { ...view, selectedDroneId: event.target.value };
     render();
   });
+  bindOnce(document.getElementById('demo-preset'), 'change', (event) => {
+    view = { ...view, demoPreset: event.target.value };
+    render();
+  });
+  bindOnce(document.getElementById('prefill-demo'), 'click', () => {
+    const preset = DEMO_PRESETS.find((item) => item.id === view.demoPreset);
+    if (!preset || view.markerSending || view.messageSending) return;
+    view = { ...view,
+      markerDraft: { label: `Synthetic staging area: ${preset.title}`, lat: '18.5613', lon: '73.6944', requestId: null },
+      messageDraft: { body: `Synthetic demo: ${preset.story}`, audience: 'all', urgency: 'normal' },
+      markerStatus: 'Demo drafts filled. Review before sharing.', messageStatus: '' };
+    render();
+  });
   const form = document.getElementById('join-form');
+  const quickPanel = document.getElementById('quick-join-presets');
+  const quickSelect = document.getElementById('quick-join-select');
+  if (quickPanel && quickSelect && form && quickJoinPresets.length && view.joinStatus !== 'joined') {
+    quickPanel.hidden = false;
+    quickJoinPresets.forEach((preset, index) => {
+      const option = document.createElement('option');
+      option.value = String(index);
+      option.textContent = preset.label;
+      quickSelect.append(option);
+    });
+    quickSelect.value = quickJoinSelection;
+    bindOnce(quickSelect, 'change', () => {
+      quickJoinSelection = quickSelect.value;
+      const preset = quickJoinPresets[Number(quickJoinSelection)];
+      if (quickJoinSelection === '' || !preset) return;
+      form.elements.incidentId.value = preset.incidentId;
+      form.elements.inviteToken.value = preset.inviteToken;
+      form.elements.participantName.value = preset.participantName;
+    });
+    if (!quickJoinInitialized && !form.elements.incidentId.value && !form.elements.inviteToken.value && !form.elements.participantName.value) {
+      quickJoinInitialized = true;
+      quickJoinSelection = '0';
+      quickSelect.value = quickJoinSelection;
+      quickSelect.dispatchEvent(new Event('change'));
+    }
+  }
   bindOnce(form, 'submit', async (ev) => {
     ev.preventDefault();
     if (view.joinStatus === 'joined' || view.joinStatus === 'joining') return;
@@ -215,7 +284,7 @@ function render() {
     stopFreshnessTimer();
     confirmedReceipts.clear();
     activeToken = null;
-    view = { ...createInitialViewState(), joinStatus: 'joining', incidentId };
+    view = { ...createInitialViewState(), joinStatus: 'joining', incidentId, participantName };
     render();
     try {
       const joined = await joinIncident('', { incidentId, inviteToken, participantName });
@@ -278,7 +347,9 @@ function render() {
       const marker = await postSharedMarker('', { incidentId, token, label, lat, lon, clientEventId: requestId });
       if (activeToken !== token || view.incidentId !== incidentId || view.joinStatus !== 'joined') return;
       view = applyMarkerEvent(view, marker);
-      view = { ...view, markerDraft: { label: '', lat: '', lon: '', requestId: null }, markerSending: false, markerStatus: 'Marker accepted by server.' };
+      const unchanged = view.markerDraft.label === draft.label && view.markerDraft.lat === draft.lat && view.markerDraft.lon === draft.lon;
+      if (unchanged && document.activeElement?.form?.id === 'marker-form') document.activeElement.value = '';
+      view = { ...view, markerDraft: unchanged ? { label: '', lat: '', lon: '', requestId: null } : view.markerDraft, markerSending: false, markerStatus: 'Marker accepted by server.' };
     } catch {
       if (activeToken !== token || view.incidentId !== incidentId || view.joinStatus !== 'joined') return;
       view = { ...view, markerSending: false, markerStatus: 'Share could not be confirmed. Draft preserved; retry safely when connected.' };
@@ -325,21 +396,25 @@ function render() {
     const urgency = String(data.get('urgency') ?? 'normal');
     if (!body) return;
     const submitted = { body: String(data.get('body') ?? ''), audience: aud, urgency };
+    const incidentId = view.incidentId, token = activeToken;
     view = { ...view, messageSending: true, messageStatus: 'Sending...' };
     render();
     try {
       const sent = await sendMessage('', {
-        incidentId: view.incidentId,
-        token: activeToken,
+        incidentId,
+        token,
         body,
         audience: aud === 'all' ? 'all' : [aud],
         urgency,
       });
+      if (activeToken !== token || view.incidentId !== incidentId || view.joinStatus !== 'joined') return;
       view = applyMessageEvent(view, sent);
       const current = view.messageDraft;
       const unchanged = current.body === submitted.body && current.audience === submitted.audience && current.urgency === submitted.urgency;
+      if (unchanged && document.activeElement?.form?.id === 'message-form' && document.activeElement.name === 'body') document.activeElement.value = '';
       view = { ...view, messageDraft: unchanged ? { ...current, body: '' } : current, messageStatus: 'Accepted by server; delivery is not confirmed.', messageSending: false };
     } catch {
+      if (activeToken !== token || view.incidentId !== incidentId || view.joinStatus !== 'joined') return;
       view = { ...view, messageSending: false, messageStatus: 'Send failed or could not be confirmed. Draft preserved; check before retrying.' };
     }
     render();
@@ -347,3 +422,11 @@ function render() {
 }
 
 render();
+fetch('/demo/join-presets', { headers: { 'x-demo-request': '1' }, cache: 'no-store' })
+  .then((response) => response.ok ? response.json() : null)
+  .then((data) => {
+    if (!Array.isArray(data?.presets) || view.joinStatus !== 'idle') return;
+    quickJoinPresets = data.presets.filter((preset) => ['label', 'participantName', 'incidentId', 'inviteToken'].every((key) => typeof preset?.[key] === 'string'));
+    // Don't replace a form while someone is entering their own credentials.
+    if (quickJoinPresets.length && !document.getElementById('join-form')?.contains(document.activeElement)) render();
+  }).catch(() => {});

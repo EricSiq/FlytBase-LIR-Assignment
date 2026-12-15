@@ -54,6 +54,7 @@ test('createRunArtifactStore redacts secrets, enforces bounds, and records deter
       displayedSeq: 3,
       lastUpdateUtcMs: 10000,
       observedAtUtcMs: 12000,
+      clockUncertaintyMs: 0, // Synthetic same-clock fixture.
       connectionStatus: 'connected',
     });
 
@@ -94,6 +95,7 @@ test('createRunArtifactStore enforces path safety, overwrite protection, danglin
       displayedSeq: 1,
       lastUpdateUtcMs: 1000,
       observedAtUtcMs: 2000,
+      clockUncertaintyMs: 0,
       connectionStatus: 'connected',
     });
     assert.throws(() => store.finalize({ findings: [danglingFinding] }), /dangling-evidence-ref:ev-missing/);
@@ -193,4 +195,9 @@ test('evaluateSliceOracleCase covers missing evidence, replay regression, and ti
   });
   assert.equal(staleAsLive.verdict, 'FAIL');
   assert.ok(staleAsLive.uncertainty.includes('stale-displayed-as-live'));
+  assert.equal(evaluateSliceOracleCase({ ...base, clockUncertaintyMs: null }).verdict, 'INCONCLUSIVE');
+  assert.equal(evaluateSliceOracleCase({ ...base, events: [{ seq: 5 }] }).verdict, 'INCONCLUSIVE');
+  assert.equal(evaluateSliceOracleCase({ ...base, displayedSeq: 5 }).verdict, 'INCONCLUSIVE');
+  assert.equal(evaluateSliceOracleCase({ ...base, connectionStatus: 'unknown' }).verdict, 'INCONCLUSIVE');
+  assert.equal(evaluateSliceOracleCase({ ...base, thresholds: { liveMaxAgeMs: 5000, delayedMaxAgeMs: 1000 } }).verdict, 'INCONCLUSIVE');
 });

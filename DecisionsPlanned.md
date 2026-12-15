@@ -703,3 +703,20 @@ That demonstrates user-centered design, real-time correctness, multi-user consis
 ## 5. What evidence is enough for the demo?
 
 **Recommendation:** Prioritize the two-participant disconnect/reconnect scenario and one distinct shared-state bug. Run them against an isolated test stack, capture source, backend and browser observations, and compare healthy and injected-bug runs. Treat video-frame freshness separately from telemetry or a video-status label. Until a live isolated run and independent review exist, report the affected checks as **BLOCKED** or **INCONCLUSIVE**, not passed.
+
+
+## 6. How should the concise design relate to this decision record?
+
+**Recommendation:** Treat [DesignDoc_Demo.docx](DesignDoc_Demo.docx) as a concise presentation of the design and [DesignDoc.md](DesignDoc.md) as the deeper implementation and verification context. Preserve the distinction between an established design direction, observed prototype behavior and a future proposal. The expanded DOCX currently has three pages; prepare a separate version within the assignment's two-page limit before submission.
+
+## 7. Why start with an incident-centred synthetic slice?
+
+**Recommendation:** Organize the user journey around one incident: authorized joining, shared context, contributions, reconnect and closure. Use isolated synthetic people, fleet data and media to repeat the same journey and inject controlled faults without involving an operational fleet. Keep the demonstrated prerecorded media labeled as such. Synthetic testing establishes behavior only for the tested scenarios; it does not establish field readiness.
+
+## 8. How should findings and evaluation metrics be presented?
+
+**Recommendation:** Preserve the requirement, observation, rule, verdict and uncertainty for each finding, and keep evidence distinct from model commentary. Report healthy and defective raw counts, detection recall and healthy-case false-positive rate using explicitly stated evaluable denominators; report `INCONCLUSIVE` and `BLOCKED` counts separately. Record measured latency, calls, tokens and cost when available. Do not generalize from the small controlled demo or claim a blind comparison until an independent security boundary is verified.
+
+## 9. When should the prototype advance toward deployment?
+
+**Recommendation:** First validate responder workflows and policy thresholds in supervised exercises. Then assess authorized sources, identity, encrypted transport, durable storage, recovery, monitoring, access and retention, and independently test reliability and security under representative conditions. Treat an operational pilot as a separate, explicitly authorized milestone with stakeholder and field review, not as a consequence of passing synthetic tests.

@@ -164,6 +164,7 @@ export async function evaluateHealthyDefectPair({
             lastUpdateUtcMs: c.lastUpdateUtcMs,
             observedAtUtcMs: c.observedAtUtcMs,
             connectionStatus: c.connectionStatus,
+            clockUncertaintyMs: c.clockUncertaintyMs ?? null,
           });
           if (detFinding.verdict === 'PASS' && c.scenarioKind === 'marker'
             && (typeof c.expectedMarkerId !== 'string' || !c.expectedMarkerId || !Array.isArray(c.visibleMarkerIds)
@@ -257,8 +258,11 @@ export async function evaluateHealthyDefectPair({
       expectedMarkerId: c.expectedMarkerId, visibleMarkerIds: c.visibleMarkerIds,
       expectedLatestPosition: c.expectedLatestPosition, displayedPosition: c.displayedPosition,
       reconnected: c.reconnected,
+      clockUncertaintyMs: c.clockUncertaintyMs ?? null,
     }, { canaries });
     store.writeArtifact(`${item.evidenceRef}.json`, evidence, item.evidenceRef);
+    // Preserve the full rule, reproduction steps and reasons, not just its hash.
+    store.writeArtifact('deterministic-finding.json', detFinding, 'det-finding');
     // Store the complete sanitized model outcome before finalizing the manifest.
     store.writeArtifact('model-result.json', blindForInvestigator(modelResult, { canaries }), 'model-result');
     const finalized = store.finalize({ findings: [detFinding] });
@@ -268,6 +272,7 @@ export async function evaluateHealthyDefectPair({
       aliasId: item.aliasId,
       evidenceRef: item.evidenceRef,
       deterministicVerdict: detVerdict,
+      deterministicReasons: detFinding.uncertainty,
       modelVerdict: modelResult.verdict,
       modelReason: modelResult.reason ?? null,
       modelDiagnostic: modelResult.diagnostic ?? null,
@@ -292,9 +297,12 @@ export async function evaluateHealthyDefectPair({
     deterministicVerdict: r.deterministicVerdict,
     modelVerdict: r.modelVerdict,
     modelUsedDeterministicCheck: r.usedDeterministicCheck,
-    agreesWithDeterministic: r.deterministicVerdict === r.modelVerdict,
-    deterministicCorrect: (expectedByAlias.get(r.aliasId) === null && r.deterministicVerdict === 'PASS')
-      || (expectedByAlias.get(r.aliasId) !== null && r.deterministicVerdict === 'FAIL'),
+    agreesWithDeterministic: ['PASS', 'FAIL'].includes(r.deterministicVerdict) && ['PASS', 'FAIL'].includes(r.modelVerdict)
+      ? r.deterministicVerdict === r.modelVerdict : null,
+    deterministicCorrect: ['PASS', 'FAIL'].includes(r.deterministicVerdict)
+      ? (expectedByAlias.get(r.aliasId) === null && r.deterministicVerdict === 'PASS')
+        || (expectedByAlias.get(r.aliasId) !== null && r.deterministicVerdict === 'FAIL')
+      : null,
   }));
 
   return redactValue({

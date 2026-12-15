@@ -1,5 +1,9 @@
 # Confidential / local assignment PDFs
 *.pdf
+*.docx
+~$*.docx
+/DesignDoc_Submission.html
+/DesignDoc_2Page*
 
 # Dependencies
 **/node_modules/
