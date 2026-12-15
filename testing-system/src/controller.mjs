@@ -1,12 +1,31 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { redactValue } from './artifact-store.mjs';
 import { validateBudget } from './validate.mjs';
 
 export const MUTATING_TOOLS = new Set(['start_isolated_scenario', 'save_evidence']);
 
+function killProcessTree(child) {
+  if (!child?.pid) return;
+  if (process.platform === 'win32') {
+    try {
+      const r = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+      if (r.status !== 0) child.kill('SIGKILL');
+    } catch {
+      child.kill('SIGKILL');
+    }
+    return;
+  }
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    child.kill('SIGKILL');
+  }
+}
+
 /**
- * Executes a tool script in a separate killable child process.
- * On timeout or AbortSignal abort, sends SIGKILL so work cannot continue mutating state.
+ * Executes a tool script in a separate killable child process tree.
+ * On timeout or AbortSignal abort, kills the process tree so local descendants cannot continue mutating state.
+ * Cannot roll back remote side effects already transmitted before termination.
  */
 export function runKillableToolProcess({ scriptPath, input = {}, timeoutMs = 5000, signal } = {}) {
   return new Promise((resolve, reject) => {
@@ -14,6 +33,7 @@ export function runKillableToolProcess({ scriptPath, input = {}, timeoutMs = 500
     const child = spawn(process.execPath, [scriptPath], {
       env: { PATH: process.env.PATH ?? '' },
       stdio: ['pipe', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
     });
     let stdout = '';
     let settled = false;
@@ -22,7 +42,7 @@ export function runKillableToolProcess({ scriptPath, input = {}, timeoutMs = 500
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
-      child.kill('SIGKILL');
+      killProcessTree(child);
       reject(new Error(msg));
     };
     const onAbort = () => finishErr('tool-cancelled');

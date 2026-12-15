@@ -259,3 +259,14 @@ The coding agent proposes and records its rationale and actual evidence. The orc
 - **Decision and scope:** Added `INCIDENT_TEST_DEFECT=suppress-marker-for-part-3` inside `incident-service/src/{server,incidents}.mjs` only (isolated-test mode; never exposed on `/healthz`, `/readyz`, `safeConfigSummary`, or API responses). `runTwoBrowserSlice()` runs unmodified against both servers and detects the missing marker in Browser B (`FAIL`, `marker-missing-in-browser-B`).
 - **Independent orchestrator review:** PENDING.
 - **Supersedes / superseded by:** None.
+
+
+### AID-20261215-014 — Process-tree cancellation boundary and residual TOCTOU / OS-isolation gates (`WP-1.1`, `T5.2`, `T5.3`)
+
+- **Date / author / role:** `2026-12-15T17:42:00+05:30` / Implementation Agent (`Gemini 4 Hydrogen` role)
+- **Task / requirements / design references:** `T5.2`, `T5.3`, `WP-1.1`
+- **Status / implementation status / verification outcome:** `ACCEPTED (provisional)` / `IMPLEMENTED` / `PASS` (13/13 `incident-service`, 45/45 `testing-system`; TOCTOU & OS-isolation gates remain `OPEN` / `BLOCKED`)
+- **Decision and scope:** Updated `runKillableToolProcess()` to kill the process tree (`taskkill /T /F` on Windows, `-pid` `SIGKILL` on POSIX) so local descendants cannot continue mutating state after timeout/cancel. Kept `allowMutatingInProcess: false` by default and kept blind evaluation `BLOCKED` (`os-level-process-sandbox-unavailable`).
+- **Residual risks:** (1) User-space `lstatSync`/`realpathSync` junction checks are not TOCTOU-race-free; (2) `taskkill.exe` has ~100–200ms startup latency and cannot undo remote side effects; (3) same-user child processes lack OS ACL/network sandboxing.
+- **Independent orchestrator review:** PENDING.
+- **Supersedes / superseded by:** None.

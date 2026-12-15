@@ -71,6 +71,14 @@ test('separate investigator process runs with stripped env and still marks blind
   }
 });
 
+test('model-directed loop cannot accept a verdict citing unobserved evidence', async () => {
+  const ctrl = createScopedController({ budget: { maxToolCalls: 2, maxModelCalls: 2, maxWallClockMs: 5000, maxArtifactBytes: 4096 } });
+  const runner = createModelRunner({ adapter: createFakeLocalAdapter({ respond: () => ({ verdict: 'PASS', summary: 'ok', evidenceRefs: ['invented'], uncertainty: [] }) }) });
+  const result = await runModelDirectedLoop({ controller: ctrl, runner, runId: 'run-1', initialPrompt: 'inspect' });
+  assert.equal(result.verdict, 'INCONCLUSIVE');
+  assert.equal(result.reason, 'unverified-evidence-references');
+});
+
 test('runModelDirectedLoop executes bounded tool calls and returns INCONCLUSIVE on scope error or step exhaustion', async () => {
   const scope = {
     scenarioIds: ['sc-1'],
@@ -83,7 +91,7 @@ test('runModelDirectedLoop executes bounded tool calls and returns INCONCLUSIVE 
     budget: { maxToolCalls: 5, maxModelCalls: 4, maxWallClockMs: 5000, maxArtifactBytes: 8192 },
     scope,
     handlers: {
-      observe_participant: () => ({ connectionStatus: 'disconnected', displayedState: 'live' }),
+      observe_participant: () => ({ connectionStatus: 'disconnected', displayedState: 'live', evidenceRefs: ['ev-1'] }),
       run_deterministic_check: () => ({ verdict: 'FAIL', evidenceRefs: ['ev-1'] }),
     },
   });
@@ -154,15 +162,36 @@ test('controller disables in-process mutating handlers by default and killable c
     const workerScript = join(dir, 'slow-mutator.mjs');
     writeFileSync(workerScript, `
       import { writeFileSync } from 'node:fs';
-      setTimeout(() => { writeFileSync(${JSON.stringify(markerPath)}, 'mutated'); }, 120);
+      setTimeout(() => { writeFileSync(${JSON.stringify(markerPath)}, 'mutated'); }, 350);
     `, 'utf8');
 
     await assert.rejects(
       () => runKillableToolProcess({ scriptPath: workerScript, timeoutMs: 25 }),
       /tool-timeout/,
     );
-    await new Promise((r) => setTimeout(r, 180));
+    await new Promise((r) => setTimeout(r, 420));
     assert.equal(existsSync(markerPath), false);
+
+    // Grandchild / descendant cancellation test.
+    const grandchildMarker = join(dir, 'grandchild-mutated.txt');
+    const grandchildScript = join(dir, 'grandchild.mjs');
+    const parentScript = join(dir, 'spawner.mjs');
+    writeFileSync(grandchildScript, `
+      import { writeFileSync } from 'node:fs';
+      setTimeout(() => { writeFileSync(${JSON.stringify(grandchildMarker)}, 'grandchild'); }, 350);
+    `, 'utf8');
+    writeFileSync(parentScript, `
+      import { spawn } from 'node:child_process';
+      spawn(process.execPath, [${JSON.stringify(grandchildScript)}], { stdio: 'ignore' });
+      setTimeout(() => {}, 5000);
+    `, 'utf8');
+
+    await assert.rejects(
+      () => runKillableToolProcess({ scriptPath: parentScript, timeoutMs: 40 }),
+      /tool-timeout/,
+    );
+    await new Promise((r) => setTimeout(r, 420));
+    assert.equal(existsSync(grandchildMarker), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
