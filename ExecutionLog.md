@@ -249,3 +249,11 @@
 - `cd incident-service; npm test` → exit `0`, **13/13 passed** (`1016.5387 ms`; junction check returns early on `EPERM`/`EACCES`).
 - `cd incident-web; npm test` → exit `0`, **3/3 passed** (`309.0154 ms`).
 - `cd testing-system; npm test` → exit `0`, **44/44 passed** (`1661.2143 ms`; includes live Chromium `runTwoBrowserSlice` -> `evaluateHealthyDefectPair` locking findings into `manifest.json` before private bug-record comparison, with `blindEvaluationStatus: BLOCKED` due to `os-level-process-sandbox-unavailable`, and live external provider calls `BLOCKED` pending owner approval).
+
+### Orchestrator `BLOCKED` Investigation & Chromium Launch-Guard Verification (`2026-12-15T17:37:05.0262706+05:30`)
+- **Why the orchestrator saw `BLOCKED` earlier:** Before `c347f6f`, Chromium (`chromium-1259`) had not been installed yet (and calling `runTwoBrowserSlice()` without `targetUrl`/`expectedNonce` or under a different `LOCALAPPDATA`/`PLAYWRIGHT_BROWSERS_PATH` or restricted launch sandbox produces `BLOCKED`). Additionally, `chromium.launch()` previously had no `try/catch` to convert launch-permission errors into `BLOCKED`, and `blinded-evaluation.test.mjs` would fail instead of `t.skip()` if Chromium was `BLOCKED`.
+- **Fixes applied:** Added `launchChromiumSafely()` in `testing-system/e2e/two-browser-slice.mjs` (converts launch/permission errors to `BLOCKED` `chromium-launch-failed:*`), added regression test in `testing-system/tests/slice-checks.test.mjs`, and updated `testing-system/tests/blinded-evaluation.test.mjs` to `t.skip()` when `sliceRes.status === 'BLOCKED'` (never turning a missing browser into `PASS`).
+- **Versions & Results:** `Node v25.9.0`, `Chromium 160.0.8195.19 (v1259)` at `C:\Users\erics\AppData\Local\ms-playwright\chromium-1259\chrome-win64\chrome.exe`.
+  - `cd testing-system; npm test` → exit `0`, **44/44 passed** (`1519.8171 ms`).
+  - Live `runTwoBrowserSlice` (`PASS`): `C:\Users\erics\AppData\Local\Temp\testing-system-slice-1797336427040\{finding.json,evidence.json}`
+  - Live `runTwoBrowserClosureCase` (`PASS`): `C:\Users\erics\AppData\Local\Temp\testing-system-closure-1797336428163\{closure-finding.json,closure-evidence.json}`

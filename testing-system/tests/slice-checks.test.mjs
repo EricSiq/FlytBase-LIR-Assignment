@@ -215,6 +215,23 @@ test('runTwoBrowserClosureCase marks BLOCKED without target and INCONCLUSIVE whe
     });
     assert.equal(inc.status, 'INCONCLUSIVE');
     assert.ok(inc.finding.uncertainty.includes('missing-closure-dom-observation'));
+
+    // Launch failure (e.g. EPERM / sandbox restriction) must return BLOCKED, never throw or PASS.
+    const failLaunchPw = join(outDir, 'mock-pw-launch-fail.mjs');
+    writeFileSync(failLaunchPw, `
+      export const chromium = {
+        executablePath: () => ${JSON.stringify(process.execPath)},
+        launch: async () => { throw new Error('EPERM: browser launch denied'); },
+      };
+    `, 'utf8');
+    const launchBlocked = await runTwoBrowserSlice({
+      targetUrl: `http://${host}:${port}`,
+      expectedNonce: srv.targetNonce,
+      outDir: join(outDir, 'launch-blocked'),
+      pwModuleUrl: pathToFileURL(failLaunchPw).href,
+    });
+    assert.equal(launchBlocked.status, 'BLOCKED');
+    assert.match(launchBlocked.finding.uncertainty[0], /^chromium-launch-failed:EPERM/);
   } finally {
     await srv.close();
     rmSync(outDir, { recursive: true, force: true });

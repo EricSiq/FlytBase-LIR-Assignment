@@ -7,6 +7,15 @@ import { evaluateTwoParticipantSlice } from '../src/checks-slice.mjs';
 import { verifyIsolatedTarget } from '../src/target-guard.mjs';
 import { assertValidFinding } from '../src/validate.mjs';
 
+async function launchChromiumSafely(pw) {
+  try {
+    return { ok: true, browser: await pw.chromium.launch({ headless: true }) };
+  } catch (err) {
+    const msg = String(err?.message ?? 'launch-error').split(/\r?\n/)[0].slice(0, 160);
+    return { ok: false, reason: `chromium-launch-failed:${msg}` };
+  }
+}
+
 /**
  * Checks if Playwright and its Chromium binary are available without mutating any target.
  */
@@ -115,7 +124,20 @@ export async function runTwoBrowserSlice({
     return { status: 'BLOCKED', finding, artifactDir: outDir, findingPath };
   }
 
-  const browser = await browserCheck.pw.chromium.launch({ headless: true });
+  const launched = await launchChromiumSafely(browserCheck.pw);
+  if (!launched.ok) {
+    const finding = evaluateTwoParticipantSlice({
+      runId,
+      observedAtIso,
+      targetVerified: true,
+      environmentAvailable: false,
+      environmentReason: launched.reason,
+    });
+    const findingPath = join(outDir, 'finding.json');
+    writeFileSync(findingPath, JSON.stringify(finding, null, 2), 'utf8');
+    return { status: 'BLOCKED', finding, artifactDir: outDir, findingPath };
+  }
+  const browser = launched.browser;
   try {
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
@@ -283,7 +305,19 @@ export async function runTwoBrowserClosureCase({
     return { status: 'BLOCKED', finding, artifactDir: outDir, findingPath };
   }
 
-  const browser = await browserCheck.pw.chromium.launch({ headless: true });
+  const launched = await launchChromiumSafely(browserCheck.pw);
+  if (!launched.ok) {
+    const finding = assertValidFinding({
+      schemaVersion: 1, findingId: 'f-closure-1', requirementId: 'FR-1.5', requirementVersion: 'v1',
+      scenarioId: 'two-participant-closure-slice', runId, verdict: 'BLOCKED', evidenceRefs: [],
+      ruleId: 'two-participant-closure-v1', policyVersion: 'provisional-v1', observedAt: observedAtIso,
+      uncertainty: [launched.reason], reproduction: 'Two-browser incident closure check',
+    });
+    const findingPath = join(outDir, 'closure-finding.json');
+    writeFileSync(findingPath, JSON.stringify(finding, null, 2), 'utf8');
+    return { status: 'BLOCKED', finding, artifactDir: outDir, findingPath };
+  }
+  const browser = launched.browser;
   try {
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
