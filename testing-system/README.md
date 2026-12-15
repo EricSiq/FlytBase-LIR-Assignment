@@ -1,6 +1,6 @@
 # Testing-system contract spike
 
-This is an offline, provider-neutral contract and fixture spike. It does not start the product, call a model, implement the seven tools, enforce budgets, read a campaign, establish a security sandbox, or validate product behavior. The JSON schemas define draft contracts; runtime validation against the schemas and storage are not implemented. The freshness check is illustrative and depends on an independently supplied expected state and evidence-sufficiency decision.
+This is a provider-neutral testing prototype with contract validation, fixture-level controller and budget checks, a local fake model adapter, and a two-browser harness. The harness can target an explicitly identified isolated synthetic service; live browser execution remains unverified until Chromium and a safe target are available. The controller does not establish a security sandbox, and a timeout does not guarantee an in-process handler has stopped. The freshness check depends on independently supplied expectations and evidence sufficiency.
 
 `contracts/tools.v1.json` describes proposed argument schemas and controller obligations; it is not executable authorization. JSON Schema alone cannot enforce matching run scopes, window ordering, isolation, elapsed deadlines, or redaction.
 

@@ -109,3 +109,20 @@ export function assertValidFinding(finding) {
   if (!checked.ok) throw new Error(`invalid-finding-emitted: ${checked.error}`);
   return Object.freeze(finding);
 }
+
+const BUDGET_KEYS = new Set(['maxToolCalls', 'maxModelCalls', 'maxWallClockMs', 'maxArtifactBytes']);
+
+/**
+ * Runtime validator for testing-system/contracts/budget.schema.json (v1).
+ */
+export function validateBudget(raw) {
+  if (!isPlainObject(raw) || !hasOnlyKeys(raw, BUDGET_KEYS) || Object.keys(raw).length !== 4) {
+    return { ok: false, error: 'invalid-budget-shape' };
+  }
+  const intRange = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+  if (!intRange(raw.maxToolCalls, 0, 1000)) return { ok: false, error: 'invalid-max-tool-calls' };
+  if (!intRange(raw.maxModelCalls, 0, 100)) return { ok: false, error: 'invalid-max-model-calls' };
+  if (!intRange(raw.maxWallClockMs, 1, 3600000)) return { ok: false, error: 'invalid-max-wall-clock-ms' };
+  if (!intRange(raw.maxArtifactBytes, 1, 104857600)) return { ok: false, error: 'invalid-max-artifact-bytes' };
+  return { ok: true, value: raw };
+}

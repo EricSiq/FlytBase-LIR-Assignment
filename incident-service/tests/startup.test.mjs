@@ -21,7 +21,7 @@ test('starts on loopback with OS-assigned port, reports ready, and cleans up own
 
     const health = await fetch(`http://${addr.host}:${addr.port}/healthz`);
     assert.equal(health.status, 200);
-    assert.deepEqual(await health.json(), { status: 'ok', mode: 'isolated-test', syntheticOnly: true, port: addr.port });
+    assert.deepEqual(await health.json(), { status: 'ok', mode: 'isolated-test', syntheticOnly: true, port: addr.port, targetNonce: srv.targetNonce });
 
     const ready = await fetch(`http://${addr.host}:${addr.port}/readyz`);
     assert.equal(ready.status, 200);

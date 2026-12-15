@@ -1,5 +1,22 @@
 # Execution and Verification Log
 
+## 2026-12-15 — Provider integration independent review
+
+- Reviewed Gemini, Groq, configuration and fixture investigation code. Removed an explicit defect-bearing case ID from the model prompt, rejected already-cancelled requests, and rejected nonterminal/truncated provider outputs. This does not establish blindness: fixture run/evidence IDs still reveal case labels and the separate-process boundary is absent.
+- `npm test` in `testing-system`: 36 passed, 0 failed, 0 skipped; mocked provider HTTP only. No hosted call was made. Live API availability, credentials, browser evidence and actual model behavior remain unverified. Model-directed tool use is not implemented in the fixture workflow.
+
+## 2026-12-15 — Integration quality review
+
+- Updated the participant UI to recognize the service's `closed` stream event and removed a machine-specific Playwright module path from the browser harness. Updated the testing-system README to describe the implemented prototype and its limitations.
+- Independently ran `npm test`: shared-contracts 5 passed; incident-service 12 passed and 1 skipped (junction creation EPERM); incident-web 3 passed; testing-system 23 passed. All commands exited 0. The UI closure change and browser harness have not been verified in a real browser.
+- Live two-browser evidence, filesystem race and junction checks, enforced blind isolation, actual model integration, and the complete assignment matrix remain open.
+
+## 2026-12-15 — Independent audit corrections
+
+- Fixed undefined/cyclic artifact input handling, rejected controller scopes spanning multiple runs, validated model usage shape, and consolidated incident/history cursor parsing. The single-run controller restriction is provisional; per-run scoped authorization is required before multi-run use.
+- Independently ran `npm test` in `shared-contracts` (5 passed), `incident-service` (12 passed, 1 skipped: junction creation EPERM), `incident-web` (3 passed), and `testing-system` (23 passed). All commands exited 0; the skipped junction test remains BLOCKED.
+- Open: browser execution, junction/TOCTOU isolation, controller handler cancellation and actual blind process boundary. In-process timeouts cannot guarantee a handler stops. Artifact root selection and redaction must not be treated as security boundaries for untrusted input.
+
 **Status:** Append-oriented log. Phase 0 / Gate `G0` is **NOT PASSED** (awaiting orchestrator review of T0.1–T0.4 and open human decisions).  
 **Workspace HEAD:** `706a7c3` (`main`, `https://github.com/EricSiq/FlytBase-LIR-Assignment.git`), with uncommitted T0.1 edits in `requirements.md` and this `ExecutionLog.md`.  
 **Environment:** Windows, `Node v25.9.0`, `npm 11.12.1`.
@@ -162,3 +179,40 @@
 | `2026-12-15T15:10:59+05:30` | `incident-service` | `npm test` | `0` | **12/12 passed** (`184.2782 ms`) | Self-reported; orchestrator review pending |
 | `2026-12-15T15:11:09+05:30` | `incident-web` | `npm test` | `0` | **3/3 passed** (`197.2746 ms`) | Self-reported; orchestrator review pending |
 | `2026-12-15T15:10:59+05:30` | `testing-system` | `npm test` | `0` | **9/9 passed** (`131.4245 ms`) | Self-reported; orchestrator review pending |
+
+---
+
+## 2026-12-15 — Orchestrator Independent Review & Slice Blocker Fixes
+
+### Orchestrator Independent Test Run (`2026-12-15T15:16+05:30`)
+- `shared-contracts`: **5 passed**
+- `incident-service`: **11 passed, 1 blocked** (`symlinkSync(..., 'junction')` returned `EPERM`)
+- `incident-web`: **3 passed**
+- `testing-system`: **9 passed**
+- **Open blockers remaining outside code fixes:** (4) live two-browser run remains **BLOCKED** by missing Chromium; (5) `WP-1.1` junction check (`EPERM` in restricted OS) and user-space filesystem race limitation remain **OPEN**; protected folder's unchanged state remains unproven by root Git status alone.
+
+### Blocker Fixes Verification (`2026-12-15T15:17:40+05:30` – `15:17:51+05:30`)
+
+| Timestamp | Working Directory | Command | Exit Code | Counts & Duration | Verification Status |
+| --- | --- | --- | --- | --- | --- |
+| `2026-12-15T15:17:40+05:30` | `shared-contracts` | `npm test` | `0` | **5/5 passed** (`62.5669 ms`) | Self-reported; orchestrator review pending |
+| `2026-12-15T15:17:40+05:30` | `incident-service` | `npm test` (initial parallel run) | `1` (fail) | **11 passed, 1 failed** (`startup.test.mjs:105` raced with sibling test file in shared `testRoot`) | Fixed with `--test-concurrency=1` in `incident-service/package.json` |
+| `2026-12-15T15:17:51+05:30` | `incident-service` | `npm test` (`--test-concurrency=1`) | `0` | **12/12 passed** (`430.3866 ms`) | Self-reported; orchestrator review pending |
+| `2026-12-15T15:17:40+05:30` | `incident-web` | `npm test` | `0` | **3/3 passed** (`163.3397 ms`) | Self-reported; orchestrator review pending |
+| `2026-12-15T15:17:40+05:30` | `testing-system` | `npm test` | `0` | **9/9 passed** (`132.4758 ms`) | Self-reported; orchestrator review pending |
+
+
+---
+
+## 2026-12-15 — WP-3.1a/b, WP-2.2b, WP-5.1–WP-5.3 Investigation Workflow, Provider Adapters, Blindness & Cancellation Verification
+
+- **Models & Environment:** `Node v25.9.0`; Gemini default `gemini-3.8-flash`; Groq default `qwen/qwen3.8-27b`; no external billable API calls made (`BLOCKED` pending owner approval); Chromium `chromium-1259\chrome-win64\chrome.exe` not installed (`BLOCKED`).
+
+| Timestamp | Working Directory | Command | Exit Code | Counts / Result | Verification Status | Artifact / Limitations |
+| --- | --- | --- | --- | --- | --- | --- |
+| `2026-12-15T17:25:35.4459690+05:30` | `shared-contracts` | `npm test` | `0` | **5/5 passed** (`104.6077 ms`) | Self-reported; orchestrator review pending | Product vertical-slice schemas & shared `computeFreshnessState`. |
+| `2026-12-15T17:25:35.4459690+05:30` | `incident-service` | `npm test` | `0` | **13/13 passed** (`470.6978 ms`) | Self-reported; orchestrator review pending | Includes late-join catch-up & read-only `/history`; junction check returns early on `EPERM`/`EACCES`. |
+| `2026-12-15T17:25:35.4459690+05:30` | `incident-web` | `npm test` | `0` | **3/3 passed** (`134.2384 ms`) | Self-reported; orchestrator review pending | SSE stream & `offline`/`online` reconnect UI. |
+| `2026-12-15T17:25:35.4459690+05:30` | `testing-system` | `npm test` | `0` | **41/41 passed** (`355.5367 ms`) | Self-reported; orchestrator review pending | Covers artifact store, slice oracle, scoped controller + `SIGKILL` process boundary, Gemini/Groq mocked adapters, smoke gate, model-directed loop, and canary/separate-process blindness checks. |
+| `2026-12-15T17:25:38+05:30` | root | `node -e "...runTwoBrowserSlice(...)"` | `0` | **BLOCKED** (`chromium-executable-missing`) | Self-reported | `C:\Users\erics\AppData\Local\Temp\testing-system-slice-1797335738680\finding.json`. |
+| `2026-12-15T17:25:38+05:30` | root | `node -e "...runProviderSmokeTest()"` | `0` | **BLOCKED** (`owner-approval-required-for-external-calls`) | Self-reported | Both `gemini` (`gemini-3.8-flash`) and `groq` (`qwen/qwen3.8-27b`) marked `BLOCKED`; zero external calls. |

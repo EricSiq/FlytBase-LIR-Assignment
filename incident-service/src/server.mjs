@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { accessSync, constants, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
@@ -61,6 +62,7 @@ async function readJsonBody(req) {
  */
 export function createIncidentServer(rawEnv = process.env) {
   const config = loadConfig(rawEnv);
+  const targetNonce = rawEnv.INCIDENT_TARGET_NONCE || randomBytes(16).toString('hex');
   const store = createIncidentStore(config.dataDir, config.testRoot);
   const manager = createIncidentManager(store);
   let ready = false;
@@ -83,7 +85,7 @@ export function createIncidentServer(rawEnv = process.env) {
       return;
     }
     if (req.method === 'GET' && path === '/healthz') {
-      return sendJson(res, 200, { status: 'ok', mode: config.envMode, syntheticOnly: config.syntheticOnly, port: boundPort });
+      return sendJson(res, 200, { status: 'ok', mode: config.envMode, syntheticOnly: config.syntheticOnly, port: boundPort, targetNonce });
     }
     if (req.method === 'GET' && path === '/readyz') {
       return sendJson(res, ready ? 200 : 503, { status: ready ? 'ready' : 'not-ready', mode: config.envMode, syntheticOnly: config.syntheticOnly, port: boundPort });
@@ -95,7 +97,7 @@ export function createIncidentServer(rawEnv = process.env) {
       return sendJson(res, out.status, out.body);
     }
 
-    const incMatch = /^\/v1\/incidents\/([A-Za-z0-9._-]{1,80})(?:\/(join|close|stream|markers|position))?$/.exec(path);
+    const incMatch = /^\/v1\/incidents\/([A-Za-z0-9._-]{1,80})(?:\/(join|close|stream|markers|position|history))?$/.exec(path);
     if (!incMatch) return sendJson(res, 404, { error: 'not-found' });
 
     const [, incidentId, action] = incMatch;
@@ -110,6 +112,11 @@ export function createIncidentServer(rawEnv = process.env) {
     const sinceSeq = parsedUrl.searchParams.get('sinceSeq') ?? req.headers['last-event-id'] ?? null;
     if (req.method === 'GET' && !action) {
       const out = manager.getIncident(incidentId, token, sinceSeq);
+      return sendJson(res, out.status, out.body);
+    }
+    if (action === 'history') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: 'read-only-history' });
+      const out = manager.getHistory(incidentId, token, sinceSeq, parsedUrl.searchParams.get('limit'));
       return sendJson(res, out.status, out.body);
     }
     if (req.method === 'GET' && action === 'stream') {
@@ -182,6 +189,7 @@ export function createIncidentServer(rawEnv = process.env) {
 
   return {
     config,
+    targetNonce,
     start,
     close,
     isReady: () => ready,

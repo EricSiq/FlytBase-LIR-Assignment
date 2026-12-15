@@ -1,10 +1,21 @@
+import { timingSafeEqual } from 'node:crypto';
+
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 const RESERVED_PORTS = new Set([4000, 4010]);
 
+function safeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+}
+
 /**
- * Verifies that targetUrl points to a loopback isolated-test synthetic instance before any mutation.
+ * Verifies that targetUrl points to a loopback isolated-test synthetic instance owned by the caller
+ * via a harness-held expectedNonce before any mutation.
  */
-export async function verifyIsolatedTarget(targetUrl, fetchImpl = fetch) {
+export async function verifyIsolatedTarget(targetUrl, { expectedNonce, fetchImpl = fetch } = {}) {
+  if (typeof expectedNonce !== 'string' || expectedNonce.length < 16) {
+    return { ok: false, reason: 'missing-expected-target-nonce' };
+  }
   let parsed;
   try {
     parsed = new URL(targetUrl);
@@ -35,6 +46,9 @@ export async function verifyIsolatedTarget(targetUrl, fetchImpl = fetch) {
   }
   if (health?.status !== 'ok' || health?.mode !== 'isolated-test' || health?.syntheticOnly !== true) {
     return { ok: false, reason: 'target-not-isolated-synthetic' };
+  }
+  if (!safeEqualStr(health?.targetNonce, expectedNonce)) {
+    return { ok: false, reason: 'target-ownership-mismatch' };
   }
   return { ok: true, origin: parsed.origin, health };
 }

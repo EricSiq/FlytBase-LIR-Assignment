@@ -10,6 +10,12 @@ import {
 
 const ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
 
+function parseSinceSeq(raw, fallback = 0) {
+  if (raw === null || raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
 function makeToken() {
   return randomBytes(24).toString('base64url');
 }
@@ -68,6 +74,7 @@ export function createIncidentManager(store) {
   const subscribers = new Map(); // incidentId -> Set<{ res, role, participantId }>
   let cachedState = null;
   const dedupIndex = new Map(); // incidentId -> Map<dedupKey, event>
+  const joinRetryTokens = new Map(); // `${incidentId}:join:${clientEventId}` -> participantToken
 
   function getState() {
     if (!cachedState) {
@@ -220,12 +227,17 @@ export function createIncidentManager(store) {
 
     const existingJoin = findDuplicate(inc, 'invite', 'participant_joined', clientEventId);
     if (existingJoin) {
+      if (existingJoin.payload.name !== participantName.trim()) {
+        return { status: 409, body: { error: 'client-event-id-conflict' } };
+      }
+      const recoveredToken = joinRetryTokens.get(`${incidentId}:join:${clientEventId}`) ?? null;
       return {
         status: 200,
         body: {
           schemaVersion: CONTRACT_VERSION,
           incidentId,
           participantId: existingJoin.payload.participantId,
+          participantToken: recoveredToken,
           role: 'participant',
           status: inc.status,
           deduplicated: true,
@@ -246,6 +258,9 @@ export function createIncidentManager(store) {
 
     inc.participants.push(participant);
     inc.tokens.push({ tokenHash: hashToken(participantToken), participantId, role: 'participant' });
+    if (clientEventId) {
+      joinRetryTokens.set(`${incidentId}:join:${clientEventId}`, participantToken);
+    }
     const ev = appendEvent(inc, {
       kind: 'participant_joined',
       actorId: 'invite',
@@ -294,11 +309,8 @@ export function createIncidentManager(store) {
     if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
     if (auth.incident.status !== 'active') return { status: 403, body: { error: 'incident-closed' } };
 
-    let sinceSeq = 0;
-    if (sinceSeqRaw !== null && sinceSeqRaw !== undefined && sinceSeqRaw !== '') {
-      sinceSeq = Number(sinceSeqRaw);
-      if (!Number.isInteger(sinceSeq) || sinceSeq < 0) return { status: 400, body: { error: 'invalid-since-seq' } };
-    }
+    const sinceSeq = parseSinceSeq(sinceSeqRaw);
+    if (sinceSeq === null) return { status: 400, body: { error: 'invalid-since-seq' } };
 
     const now = Date.now();
     const participants = auth.incident.participants.map((p) => ({
@@ -319,6 +331,44 @@ export function createIncidentManager(store) {
         participants,
         markers: auth.incident.markers,
         missedEvents,
+      },
+    };
+  }
+
+  function getHistory(incidentId, bearerToken, sinceSeqRaw = null, limitRaw = null) {
+    const auth = authenticate(incidentId, bearerToken);
+    if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
+    if (auth.incident.status !== 'active') return { status: 403, body: { error: 'incident-closed' } };
+
+    const sinceSeq = parseSinceSeq(sinceSeqRaw);
+    if (sinceSeq === null) return { status: 400, body: { error: 'invalid-since-seq' } };
+
+    let limit = 100;
+    if (limitRaw !== null && limitRaw !== undefined && limitRaw !== '') {
+      limit = Number(limitRaw);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 500) return { status: 400, body: { error: 'invalid-limit' } };
+    }
+
+    const filtered = (auth.incident.events ?? []).filter((e) => e.seq > sinceSeq);
+    const events = filtered.slice(0, limit);
+    const now = Date.now();
+    return {
+      status: 200,
+      body: {
+        schemaVersion: CONTRACT_VERSION,
+        incidentId: auth.incident.incidentId,
+        title: auth.incident.title,
+        status: auth.incident.status,
+        readOnly: true,
+        latestSeq: auth.incident.nextSeq ?? 0,
+        totalMatchingEvents: filtered.length,
+        hasMore: filtered.length > limit,
+        events,
+        participants: auth.incident.participants.map((p) => ({
+          ...p,
+          freshness: computeParticipantFreshness(p, now),
+        })),
+        markers: auth.incident.markers,
       },
     };
   }
@@ -505,6 +555,7 @@ export function createIncidentManager(store) {
     createIncident,
     joinIncident,
     getIncident,
+    getHistory,
     updatePosition,
     addMarker,
     closeIncident,

@@ -89,7 +89,7 @@ export function renderParticipantView(state, nowUtcMs = Date.now()) {
     </li>`;
   }).join('');
 
-  return `<main class="lir-shell" data-connection="${escapeHtml(state.connectionStatus)}" data-join-status="${escapeHtml(state.joinStatus)}">
+  return `<main class="lir-shell" data-connection="${escapeHtml(state.connectionStatus)}" data-join-status="${escapeHtml(state.joinStatus)}" data-latest-seq="${Number(state.latestSeq) || 0}">
   <header class="lir-header">
     <h1>${escapeHtml(state.title || 'Live Incident Response')}</h1>
     <span class="conn-badge" data-connection-badge="${escapeHtml(state.connectionStatus)}">${escapeHtml(state.connectionStatus)}</span>

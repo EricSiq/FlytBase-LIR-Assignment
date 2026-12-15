@@ -211,3 +211,31 @@ The coding agent proposes and records its rationale and actual evidence. The orc
 - **Independent orchestrator review:** PENDING.
 - **Human decision, if required:** NOT REQUIRED.
 - **Supersedes / superseded by:** None.
+
+
+### AID-20261215-010 — Late-join state catch-up, read-only history endpoint, and incomplete messaging/media scope (`WP-2.2b`)
+
+- **Date / author / role:** `2026-12-15T16:57:00+05:30` / Implementation Agent (`Gemini 4 Hydrogen` role)
+- **Task / requirements / design references:** `T2.2`, `T2.3`, `T2.5`, `T2.6`, `FR-1.5`, `FR-2.3`–`FR-2.6`, `FR-3.4`, `FR-5.2`
+- **Status / implementation status / verification outcome:** `ACCEPTED (provisional)` / `IMPLEMENTED` / `PASS` (13/13 `incident-service`, 3/3 `incident-web`; independent orchestrator review pending)
+- **Context and problem:** Late joiners needed an explicit read-only history endpoint (`GET /v1/incidents/:id/history`) alongside snapshot catch-up, with strict server-side incident authorization, write rejection, and no premature outsider or post-closure reviewer access.
+- **Decision and scope:** Added `GET /v1/incidents/:id/history` (`sinceSeq`, bounded `limit` 1..500, `readOnly: true`) in `incident-service` and `fetchIncidentHistory()` in `incident-web/src/client.mjs`. Non-`GET` requests to `/history` return `405 read-only-history`. Closed incidents continue to return `403 incident-closed` on `/history` so post-closure reviewer access remains **UNDECIDED** (`FR-1.5`/`M-6.7e` vs `FR-5.2`).
+- **Incomplete messaging & media requirements (explicitly unimplemented):**
+  - **Messaging (`FR-2.3`–`FR-2.6`, `T2.3`):** Urgency/priority tagging, audience-filtered text/report threads, report qualification, and relevance filtering after access checks remain **INCOMPLETE**.
+  - **Media (`FR-3.4`, `T2.6`, `T4.4`):** Isolated media-service integration, feed selection, and decoded-frame progress verification remain **INCOMPLETE / BLOCKED** (no isolated media service is available in this slice).
+- **Affected files, contracts and versions:** `incident-service/src/{incidents,server}.mjs`, `incident-service/tests/incidents.test.mjs`, `incident-web/src/client.mjs`.
+- **Tests and evidence:** `cd incident-service; npm test` → exit `0`, `13/13 passed`; `cd incident-web; npm test` → exit `0`, `3/3 passed`.
+- **Independent orchestrator review:** PENDING.
+- **Human decision, if required:** PENDING for post-closure reviewer access (`FR-1.5` vs `FR-5.2`).
+- **Supersedes / superseded by:** None.
+
+
+### AID-20261215-011 — Scoped investigation workflow, explicit Gemini/Groq adapters, blindness scrubbing, and killable cancellation boundary (`WP-3.1b`, `WP-5.1`–`WP-5.3`)
+
+- **Date / author / role:** `2026-12-15T17:26:00+05:30` / Implementation Agent (`Gemini 4 Hydrogen` role)
+- **Task / requirements / design references:** `T3.2`, `T3.4`, `T3.5`, `T5.1`–`T5.5`, `DesignDoc.md §7–§8`
+- **Status / implementation status / verification outcome:** `ACCEPTED (provisional)` / `IMPLEMENTED` / `PASS` (62/62 offline tests across 4 packages; live providers & Chromium remain `BLOCKED`; blind evaluation remains `BLOCKED`)
+- **Decision and scope:** (1) Added `loadLocalEnv()` and `resolveProviderConfig()` for explicit `gemini` (`gemini-3.8-flash`, `GEMINI_API_KEY`) and `groq` (`qwen/qwen3.8-27b`, `GROQ_API` / `GROQ_API_KEY` alias with conflict rejection) with zero automatic fallback; (2) Added `createGeminiAdapter`, `createGroqAdapter`, `runProviderSmokeTest()`, `runScopedInvestigationWorkflow()`, and `runModelDirectedLoop()` behind `createModelRunner()` and `createScopedController()`; (3) Added `blindForInvestigator()`, `scanForLeakage()`, and `runIsolatedInvestigatorProcess()` (stripped-env `node` child process, still marked `blindEvaluationStatus: 'BLOCKED'` because same-user OS processes lack filesystem/network ACL isolation); (4) Disabled in-process mutating handlers by default in `createScopedController()` (`allowMutatingInProcess: false`) and added `runKillableToolProcess()` (`SIGKILL` on timeout/abort).
+- **Risks, limitations and follow-up owner:** Live external provider smoke tests require explicit owner approval; live two-browser DOM verification requires Chromium; true blind evaluation requires OS-level sandbox/user isolation (`T5.3`); `WP-1.1` junction/filesystem security gates and `FR-1.5` vs `FR-5.2` post-closure policy remain open.
+- **Independent orchestrator review:** PENDING.
+- **Supersedes / superseded by:** None.

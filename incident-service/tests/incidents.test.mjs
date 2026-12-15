@@ -145,6 +145,19 @@ test('enforces unauthorized, cross-incident, invite-scope, and malformed-input c
     assert.equal(j2.status, 200);
     assert.equal(j2.body.deduplicated, true);
     assert.equal(j2.body.participantId, j1.body.participantId);
+    assert.equal(j2.body.participantToken, j1.body.participantToken);
+
+    const recoveredRead = await fetch(`${base}/v1/incidents/${incA.incidentId}`, {
+      headers: { authorization: `Bearer ${j2.body.participantToken}` },
+    });
+    assert.equal(recoveredRead.status, 200);
+
+    const joinConflict = await postJson(`${base}/v1/incidents/${incA.incidentId}/join`, {
+      inviteToken: incA.inviteToken,
+      participantName: 'Different Person',
+      clientEventId: 'join-req-1',
+    });
+    assert.equal(joinConflict.status, 409);
 
     // Cross-incident invite token -> 403.
     const crossJoin = await postJson(`${base}/v1/incidents/${incB.incidentId}/join`, {
@@ -228,5 +241,77 @@ test('persists closed state across server restart in isolated test storage', asy
     await srv1.close();
     await srv2?.close();
     rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('late-join catch-up and read-only incident history enforce authorization, write rejection, and closure', async () => {
+  const srv = createIncidentServer({});
+  const { host, port } = await srv.start();
+  const base = `http://${host}:${port}`;
+
+  try {
+    const incA = (await postJson(`${base}/v1/incidents`, { title: 'History A', ownerName: 'Owner A' })).body;
+    const incB = (await postJson(`${base}/v1/incidents`, { title: 'History B', ownerName: 'Owner B' })).body;
+
+    // Owner A posts a position and a marker before the late joiner arrives.
+    const posRes = await postJson(`${base}/v1/incidents/${incA.incidentId}/position`, {
+      lat: 12.9716,
+      lon: 77.5946,
+      sourceTimestampUtcMs: Date.now(),
+    }, incA.ownerToken);
+    assert.equal(posRes.status, 201);
+    const markerRes = await postJson(`${base}/v1/incidents/${incA.incidentId}/markers`, {
+      label: 'Pre-join hazard',
+      lat: 12.9720,
+      lon: 77.5950,
+    }, incA.ownerToken);
+    assert.equal(markerRes.status, 201);
+
+    // Late joiner joins and catches up via snapshot + read-only history.
+    const lateJoin = await postJson(`${base}/v1/incidents/${incA.incidentId}/join`, {
+      inviteToken: incA.inviteToken,
+      participantName: 'Late Responder',
+    });
+    assert.equal(lateJoin.status, 201);
+    const lateToken = lateJoin.body.participantToken;
+
+    const histRes = await fetch(`${base}/v1/incidents/${incA.incidentId}/history?sinceSeq=0&limit=10`, {
+      headers: { authorization: `Bearer ${lateToken}` },
+    });
+    assert.equal(histRes.status, 200);
+    const hist = await histRes.json();
+    assert.equal(hist.readOnly, true);
+    assert.equal(hist.markers.length, 1);
+    assert.equal(hist.markers[0].label, 'Pre-join hazard');
+    assert.ok(hist.events.some((e) => e.kind === 'participant_position'));
+    assert.ok(hist.events.some((e) => e.kind === 'marker_added'));
+    assert.ok(hist.events.some((e) => e.kind === 'participant_joined'));
+
+    // Write rejection on read-only history endpoint.
+    const writeHist = await postJson(`${base}/v1/incidents/${incA.incidentId}/history`, { fake: true }, lateToken);
+    assert.equal(writeHist.status, 405);
+    assert.equal(writeHist.body.error, 'read-only-history');
+
+    // Cross-incident denial on history endpoint.
+    const crossHist = await fetch(`${base}/v1/incidents/${incA.incidentId}/history`, {
+      headers: { authorization: `Bearer ${incB.ownerToken}` },
+    });
+    assert.equal(crossHist.status, 403);
+    assert.equal((await crossHist.json()).error, 'cross-incident-access-denied');
+
+    // Closure revokes history access too (post-closure reviewer policy remains unresolved).
+    await postJson(`${base}/v1/incidents/${incA.incidentId}/close`, {}, incA.ownerToken);
+    const postCloseHist = await fetch(`${base}/v1/incidents/${incA.incidentId}/history`, {
+      headers: { authorization: `Bearer ${lateToken}` },
+    });
+    assert.equal(postCloseHist.status, 403);
+    assert.equal((await postCloseHist.json()).error, 'incident-closed');
+
+    const outsiderCloseHist = await fetch(`${base}/v1/incidents/${incA.incidentId}/history`, {
+      headers: { authorization: `Bearer ${incB.ownerToken}` },
+    });
+    assert.equal(outsiderCloseHist.status, 403);
+  } finally {
+    await srv.close();
   }
 });

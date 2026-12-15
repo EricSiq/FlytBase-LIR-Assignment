@@ -45,8 +45,19 @@ export function evaluateTwoParticipantSlice({
   }
 
   const missing = [];
-  if (!browserEvidenceA?.evidenceId) missing.push('missing-browser-A-evidence');
-  if (!browserEvidenceB?.evidenceId) missing.push('missing-browser-B-evidence');
+  if (!browserEvidenceA?.evidenceId || !Array.isArray(browserEvidenceA.visibleMarkerIds)) {
+    missing.push('missing-browser-A-evidence');
+  }
+  if (!browserEvidenceB?.evidenceId
+    || !Array.isArray(browserEvidenceB.visibleMarkerIds)
+    || typeof browserEvidenceB.reconnected !== 'boolean'
+    || typeof browserEvidenceB.connectionStatus !== 'string'
+    || !Number.isInteger(browserEvidenceB.latestSeq)) {
+    missing.push('missing-browser-B-evidence');
+  }
+  if (typeof browserEvidenceB?.staleDisplayedAsLive !== 'boolean') {
+    missing.push('missing-stale-as-live-observation');
+  }
   if (!serviceEvents?.evidenceId || !Array.isArray(serviceEvents.events)) missing.push('missing-service-events');
   if (!expectedMarkerId || !Number.isInteger(expectedLatestSeq)) missing.push('missing-expected-correlation');
 
@@ -72,14 +83,14 @@ export function evaluateTwoParticipantSlice({
     });
   }
 
-  const aSeesMarker = Array.isArray(browserEvidenceA.visibleMarkerIds) && browserEvidenceA.visibleMarkerIds.includes(expectedMarkerId);
-  const bSeesMarker = Array.isArray(browserEvidenceB.visibleMarkerIds) && browserEvidenceB.visibleMarkerIds.includes(expectedMarkerId);
+  const aSeesMarker = browserEvidenceA.visibleMarkerIds.includes(expectedMarkerId);
+  const bSeesMarker = browserEvidenceB.visibleMarkerIds.includes(expectedMarkerId);
   const bReconnected = browserEvidenceB.reconnected === true
     && browserEvidenceB.connectionStatus === 'connected'
-    && browserEvidenceB.latestSeq >= expectedLatestSeq
-    && browserEvidenceB.staleDisplayedAsLive !== true;
+    && browserEvidenceB.latestSeq >= expectedLatestSeq;
+  const noStaleAsLive = browserEvidenceB.staleDisplayedAsLive === false;
 
-  if (aSeesMarker && bSeesMarker && bReconnected) {
+  if (aSeesMarker && bSeesMarker && bReconnected && noStaleAsLive) {
     return assertValidFinding({
       ...base,
       verdict: 'PASS',
@@ -92,6 +103,7 @@ export function evaluateTwoParticipantSlice({
   if (!aSeesMarker) failureReasons.push('marker-missing-in-browser-A');
   if (!bSeesMarker) failureReasons.push('marker-missing-in-browser-B');
   if (!bReconnected) failureReasons.push('browser-B-failed-reconnect-convergence');
+  if (!noStaleAsLive) failureReasons.push('stale-displayed-as-live');
 
   return assertValidFinding({
     ...base,
