@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:incident-product:telemetry:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "deviceId", "sourceTimestampUtcMs", "position", "extensions"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "deviceId": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,80}$" },
+    "sourceTimestampUtcMs": { "type": "integer", "minimum": 0 },
+    "sequence": { "type": ["integer", "null"], "minimum": 0 },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lat", "lon"],
+      "properties": {
+        "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+        "lon": { "type": "number", "minimum": -180, "maximum": 180 },
+        "altMeters": { "type": ["number", "null"] }
+      }
+    },
+    "extensions": {
+      "type": "object",
+      "maxProperties": 64,
+      "additionalProperties": { "type": ["string", "number", "boolean", "null"] }
+    }
+  }
+}

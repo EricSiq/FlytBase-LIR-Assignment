@@ -1,0 +1,514 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import {
+  CONTRACT_VERSION,
+  PROVISIONAL_THRESHOLDS_MS,
+  assertIncidentScope,
+  computeFreshnessState,
+  validateFreshnessView,
+  validateMarkerEvent,
+} from '../../shared-contracts/src/validate.mjs';
+
+const ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
+
+function makeToken() {
+  return randomBytes(24).toString('base64url');
+}
+
+function hashToken(token) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function safeHexEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+}
+
+function resolveTimestampWithUncertainty(rawSourceTs, nowUtcMs, explicitUncertainty) {
+  const notes = [];
+  if (typeof explicitUncertainty === 'string' && explicitUncertainty.trim()) {
+    notes.push(explicitUncertainty.trim());
+  }
+  if (rawSourceTs === undefined || rawSourceTs === null) {
+    notes.push('source-timestamp-missing');
+    return { sourceTimestampUtcMs: nowUtcMs, uncertainty: notes.join('; ') };
+  }
+  if (!Number.isSafeInteger(rawSourceTs) || rawSourceTs < 0) {
+    return { error: 'invalid-source-timestamp' };
+  }
+  if (rawSourceTs > nowUtcMs + 1000) {
+    notes.push(`source-clock-ahead-by-${rawSourceTs - nowUtcMs}ms`);
+  }
+  return { sourceTimestampUtcMs: rawSourceTs, uncertainty: notes.length ? notes.join('; ') : null };
+}
+
+function computeParticipantFreshness(participant, nowUtcMs) {
+  const f = computeFreshnessState({
+    lastUpdateUtcMs: participant.lastPosition?.receivedAtUtcMs ?? null,
+    connectionStatus: 'connected',
+    nowUtcMs,
+    uncertainty: participant.lastPosition?.uncertainty ?? null,
+  });
+  const view = {
+    schemaVersion: CONTRACT_VERSION,
+    deviceId: participant.participantId,
+    state: f.state === 'unknown' ? 'unavailable' : f.state,
+    policyVersion: PROVISIONAL_THRESHOLDS_MS.policyVersion,
+    observedAtUtcMs: nowUtcMs,
+    lastUpdateUtcMs: participant.lastPosition?.receivedAtUtcMs ?? null,
+    uncertainty: f.reason ?? null,
+  };
+  validateFreshnessView(view);
+  return view;
+}
+
+/**
+ * Manages isolated incident lifecycle, durable ordered events, deduplication, and reconnect reconciliation.
+ */
+export function createIncidentManager(store) {
+  const subscribers = new Map(); // incidentId -> Set<{ res, role, participantId }>
+  let cachedState = null;
+  const dedupIndex = new Map(); // incidentId -> Map<dedupKey, event>
+
+  function getState() {
+    if (!cachedState) {
+      cachedState = store.loadAll();
+      for (const inc of Object.values(cachedState.incidents ?? {})) {
+        const idx = new Map();
+        for (const ev of inc.events ?? []) {
+          if (ev.dedupKey) idx.set(ev.dedupKey, ev);
+        }
+        dedupIndex.set(inc.incidentId, idx);
+      }
+    }
+    return cachedState;
+  }
+
+  function getSubscribers(incidentId) {
+    let set = subscribers.get(incidentId);
+    if (!set) {
+      set = new Set();
+      subscribers.set(incidentId, set);
+    }
+    return set;
+  }
+
+  function broadcast(incidentId, eventName, data, seq) {
+    const idLine = Number.isInteger(seq) ? `id: ${seq}\n` : '';
+    const payload = `${idLine}event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const sub of getSubscribers(incidentId)) {
+      if (!sub.res.writableEnded) sub.res.write(payload);
+    }
+  }
+
+  function closeAllSubscribers(incidentId, reason) {
+    const set = subscribers.get(incidentId);
+    if (!set) return;
+    const payload = `event: closed\ndata: ${JSON.stringify({ incidentId, reason })}\n\n`;
+    for (const sub of set) {
+      if (!sub.res.writableEnded) {
+        sub.res.write(payload);
+        sub.res.end();
+      }
+    }
+    set.clear();
+  }
+
+  function appendEvent(inc, { kind, actorId, clientEventId, sourceTimestampUtcMs, receivedAtUtcMs, uncertainty, payload }) {
+    inc.nextSeq = (inc.nextSeq ?? 0) + 1;
+    const entry = {
+      seq: inc.nextSeq,
+      eventId: clientEventId ?? `evt-${randomBytes(6).toString('hex')}`,
+      dedupKey: clientEventId ? `${actorId}:${kind}:${clientEventId}` : null,
+      incidentId: inc.incidentId,
+      kind,
+      actorId,
+      sourceTimestampUtcMs,
+      receivedAtUtcMs,
+      uncertainty: uncertainty ?? null,
+      payload,
+    };
+    inc.events = inc.events ?? [];
+    inc.events.push(entry);
+    if (entry.dedupKey) {
+      let idx = dedupIndex.get(inc.incidentId);
+      if (!idx) {
+        idx = new Map();
+        dedupIndex.set(inc.incidentId, idx);
+      }
+      idx.set(entry.dedupKey, entry);
+    }
+    return entry;
+  }
+
+  function findDuplicate(inc, actorId, kind, clientEventId) {
+    if (!clientEventId) return null;
+    const key = `${actorId}:${kind}:${clientEventId}`;
+    return dedupIndex.get(inc.incidentId)?.get(key) ?? null;
+  }
+
+  function createIncident({ title, ownerName }) {
+    if (typeof title !== 'string' || title.trim().length < 1 || title.trim().length > 120) {
+      return { status: 400, body: { error: 'invalid-title' } };
+    }
+    if (typeof ownerName !== 'string' || ownerName.trim().length < 1 || ownerName.trim().length > 80) {
+      return { status: 400, body: { error: 'invalid-owner-name' } };
+    }
+
+    const state = getState();
+    const incidentId = `inc-${randomBytes(8).toString('hex')}`;
+    const ownerId = 'part-1';
+    const ownerToken = makeToken();
+    const inviteToken = makeToken();
+    const now = Date.now();
+
+    state.incidents[incidentId] = {
+      schemaVersion: CONTRACT_VERSION,
+      incidentId,
+      title: title.trim(),
+      status: 'active',
+      createdAtUtcMs: now,
+      closedAtUtcMs: null,
+      nextSeq: 0,
+      inviteTokenHash: hashToken(inviteToken),
+      participants: [
+        { participantId: ownerId, name: ownerName.trim(), role: 'owner', joinedAtUtcMs: now, lastPosition: null },
+      ],
+      tokens: [
+        { tokenHash: hashToken(ownerToken), participantId: ownerId, role: 'owner' },
+      ],
+      markers: [],
+      events: [],
+    };
+    store.saveAll(state);
+
+    return {
+      status: 201,
+      body: {
+        schemaVersion: CONTRACT_VERSION,
+        incidentId,
+        status: 'active',
+        createdAtUtcMs: now,
+        ownerId,
+        ownerToken,
+        inviteToken,
+      },
+    };
+  }
+
+  function joinIncident(incidentId, { inviteToken, participantName, clientEventId = null }) {
+    if (typeof inviteToken !== 'string' || inviteToken.length < 16) {
+      return { status: 401, body: { error: 'invalid-invite-token' } };
+    }
+    if (typeof participantName !== 'string' || participantName.trim().length < 1 || participantName.trim().length > 80) {
+      return { status: 400, body: { error: 'invalid-participant-name' } };
+    }
+    if (clientEventId !== null && (typeof clientEventId !== 'string' || !ID_RE.test(clientEventId))) {
+      return { status: 400, body: { error: 'invalid-client-event-id' } };
+    }
+
+    const state = getState();
+    const inc = state.incidents[incidentId];
+    if (!inc) return { status: 403, body: { error: 'invite-scope-denied' } };
+
+    const presentedHash = hashToken(inviteToken);
+    if (!safeHexEqual(presentedHash, inc.inviteTokenHash)) {
+      return { status: 403, body: { error: 'invite-scope-denied' } };
+    }
+    if (inc.status !== 'active') {
+      return { status: 403, body: { error: 'incident-closed' } };
+    }
+
+    const existingJoin = findDuplicate(inc, 'invite', 'participant_joined', clientEventId);
+    if (existingJoin) {
+      return {
+        status: 200,
+        body: {
+          schemaVersion: CONTRACT_VERSION,
+          incidentId,
+          participantId: existingJoin.payload.participantId,
+          role: 'participant',
+          status: inc.status,
+          deduplicated: true,
+        },
+      };
+    }
+
+    const participantId = `part-${inc.participants.length + 1}`;
+    const participantToken = makeToken();
+    const now = Date.now();
+    const participant = {
+      participantId,
+      name: participantName.trim(),
+      role: 'participant',
+      joinedAtUtcMs: now,
+      lastPosition: null,
+    };
+
+    inc.participants.push(participant);
+    inc.tokens.push({ tokenHash: hashToken(participantToken), participantId, role: 'participant' });
+    const ev = appendEvent(inc, {
+      kind: 'participant_joined',
+      actorId: 'invite',
+      clientEventId,
+      sourceTimestampUtcMs: now,
+      receivedAtUtcMs: now,
+      uncertainty: null,
+      payload: participant,
+    });
+    store.saveAll(state);
+    broadcast(incidentId, 'participant_joined', { ...participant, seq: ev.seq }, ev.seq);
+
+    return {
+      status: 201,
+      body: {
+        schemaVersion: CONTRACT_VERSION,
+        incidentId,
+        participantId,
+        participantToken,
+        role: 'participant',
+        status: inc.status,
+        deduplicated: false,
+      },
+    };
+  }
+
+  function authenticate(incidentId, bearerToken) {
+    if (!bearerToken) return { ok: false, status: 401, error: 'missing-token' };
+    const state = getState();
+    const presentedHash = hashToken(bearerToken);
+
+    const target = state.incidents[incidentId];
+    const match = target?.tokens.find((t) => safeHexEqual(presentedHash, t.tokenHash));
+    if (match) return { ok: true, state, incident: target, session: match };
+
+    const belongsElsewhere = Object.values(state.incidents).some(
+      (other) => other.incidentId !== incidentId && other.tokens.some((t) => safeHexEqual(presentedHash, t.tokenHash)),
+    );
+    return belongsElsewhere
+      ? { ok: false, status: 403, error: 'cross-incident-access-denied' }
+      : { ok: false, status: 401, error: 'invalid-token' };
+  }
+
+  function getIncident(incidentId, bearerToken, sinceSeqRaw = null) {
+    const auth = authenticate(incidentId, bearerToken);
+    if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
+    if (auth.incident.status !== 'active') return { status: 403, body: { error: 'incident-closed' } };
+
+    let sinceSeq = 0;
+    if (sinceSeqRaw !== null && sinceSeqRaw !== undefined && sinceSeqRaw !== '') {
+      sinceSeq = Number(sinceSeqRaw);
+      if (!Number.isInteger(sinceSeq) || sinceSeq < 0) return { status: 400, body: { error: 'invalid-since-seq' } };
+    }
+
+    const now = Date.now();
+    const participants = auth.incident.participants.map((p) => ({
+      ...p,
+      freshness: computeParticipantFreshness(p, now),
+    }));
+    const missedEvents = (auth.incident.events ?? []).filter((e) => e.seq > sinceSeq);
+
+    return {
+      status: 200,
+      body: {
+        schemaVersion: CONTRACT_VERSION,
+        incidentId: auth.incident.incidentId,
+        title: auth.incident.title,
+        status: auth.incident.status,
+        createdAtUtcMs: auth.incident.createdAtUtcMs,
+        latestSeq: auth.incident.nextSeq ?? 0,
+        participants,
+        markers: auth.incident.markers,
+        missedEvents,
+      },
+    };
+  }
+
+  function updatePosition(incidentId, bearerToken, rawPos) {
+    const auth = authenticate(incidentId, bearerToken);
+    if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
+    if (auth.incident.status !== 'active') return { status: 403, body: { error: 'incident-closed' } };
+    if (rawPos?.incidentId && rawPos.incidentId !== incidentId) {
+      return { status: 403, body: { error: 'cross-incident-access-denied' } };
+    }
+
+    const clientEventId = rawPos?.clientEventId ?? null;
+    if (clientEventId !== null && (typeof clientEventId !== 'string' || !ID_RE.test(clientEventId))) {
+      return { status: 400, body: { error: 'invalid-client-event-id' } };
+    }
+    const existing = findDuplicate(auth.incident, auth.session.participantId, 'participant_position', clientEventId);
+    if (existing) {
+      return { status: 200, body: { ...existing, deduplicated: true } };
+    }
+
+    const { lat, lon } = rawPos ?? {};
+    if (typeof lat !== 'number' || !Number.isFinite(lat) || lat < -90 || lat > 90
+      || typeof lon !== 'number' || !Number.isFinite(lon) || lon < -180 || lon > 180) {
+      return { status: 400, body: { error: 'invalid-position' } };
+    }
+
+    const now = Date.now();
+    const tsCheck = resolveTimestampWithUncertainty(rawPos?.sourceTimestampUtcMs, now, rawPos?.uncertainty);
+    if (tsCheck.error) return { status: 400, body: { error: tsCheck.error } };
+
+    const posRecord = {
+      participantId: auth.session.participantId,
+      lat,
+      lon,
+      sourceTimestampUtcMs: tsCheck.sourceTimestampUtcMs,
+      receivedAtUtcMs: now,
+      uncertainty: tsCheck.uncertainty,
+    };
+
+    const participant = auth.incident.participants.find((p) => p.participantId === auth.session.participantId);
+    const ev = appendEvent(auth.incident, {
+      kind: 'participant_position',
+      actorId: auth.session.participantId,
+      clientEventId,
+      sourceTimestampUtcMs: tsCheck.sourceTimestampUtcMs,
+      receivedAtUtcMs: now,
+      uncertainty: tsCheck.uncertainty,
+      payload: posRecord,
+    });
+    participant.lastPosition = { ...posRecord, seq: ev.seq };
+    store.saveAll(auth.state);
+    broadcast(incidentId, 'participant_position', ev, ev.seq);
+
+    return { status: 201, body: { ...ev, deduplicated: false } };
+  }
+
+  function addMarker(incidentId, bearerToken, rawMarker) {
+    const auth = authenticate(incidentId, bearerToken);
+    if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
+    if (auth.incident.status !== 'active') return { status: 403, body: { error: 'incident-closed' } };
+
+    const clientEventId = rawMarker?.clientEventId ?? null;
+    if (clientEventId !== null && (typeof clientEventId !== 'string' || !ID_RE.test(clientEventId))) {
+      return { status: 400, body: { error: 'invalid-client-event-id' } };
+    }
+    const existing = findDuplicate(auth.incident, auth.session.participantId, 'marker_added', clientEventId);
+    if (existing) {
+      return { status: 200, body: { ...existing.payload, seq: existing.seq, deduplicated: true } };
+    }
+
+    const now = Date.now();
+    const tsCheck = resolveTimestampWithUncertainty(rawMarker?.sourceTimestampUtcMs, now, rawMarker?.uncertainty);
+    if (tsCheck.error) return { status: 400, body: { error: tsCheck.error } };
+
+    const candidate = {
+      schemaVersion: CONTRACT_VERSION,
+      incidentId: rawMarker?.incidentId ?? incidentId,
+      eventId: clientEventId ?? `evt-${randomBytes(6).toString('hex')}`,
+      actorId: auth.session.participantId,
+      createdAtUtcMs: tsCheck.sourceTimestampUtcMs,
+      audience: 'all',
+      label: rawMarker?.label,
+      geometry: { kind: 'point', lat: rawMarker?.lat, lon: rawMarker?.lon },
+      uncertainty: tsCheck.uncertainty,
+    };
+
+    const scopeCheck = assertIncidentScope(candidate, incidentId);
+    if (!scopeCheck.ok) return { status: 403, body: { error: scopeCheck.error } };
+
+    const valid = validateMarkerEvent(candidate);
+    if (!valid.ok) return { status: 400, body: { error: valid.error } };
+
+    const ev = appendEvent(auth.incident, {
+      kind: 'marker_added',
+      actorId: auth.session.participantId,
+      clientEventId,
+      sourceTimestampUtcMs: tsCheck.sourceTimestampUtcMs,
+      receivedAtUtcMs: now,
+      uncertainty: tsCheck.uncertainty,
+      payload: { ...valid.value, receivedAtUtcMs: now },
+    });
+    const storedMarker = { ...valid.value, seq: ev.seq, receivedAtUtcMs: now };
+    auth.incident.markers.push(storedMarker);
+    store.saveAll(auth.state);
+    broadcast(incidentId, 'marker_added', storedMarker, ev.seq);
+
+    return { status: 201, body: { ...storedMarker, deduplicated: false } };
+  }
+
+  function closeIncident(incidentId, bearerToken) {
+    const auth = authenticate(incidentId, bearerToken);
+    if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
+    if (auth.session.role !== 'owner') return { status: 403, body: { error: 'owner-role-required' } };
+    if (auth.incident.status === 'closed') {
+      return { status: 200, body: { incidentId, status: 'closed', closedAtUtcMs: auth.incident.closedAtUtcMs } };
+    }
+
+    const now = Date.now();
+    auth.incident.status = 'closed';
+    auth.incident.closedAtUtcMs = now;
+    appendEvent(auth.incident, {
+      kind: 'incident_closed',
+      actorId: auth.session.participantId,
+      clientEventId: null,
+      sourceTimestampUtcMs: now,
+      receivedAtUtcMs: now,
+      uncertainty: null,
+      payload: { closedAtUtcMs: now },
+    });
+    store.saveAll(auth.state);
+    closeAllSubscribers(incidentId, 'incident-closed');
+
+    return { status: 200, body: { incidentId, status: 'closed', closedAtUtcMs: now } };
+  }
+
+  function openStream(incidentId, bearerToken, sinceSeqRaw, req, res) {
+    const auth = authenticate(incidentId, bearerToken);
+    if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
+    if (auth.incident.status !== 'active') return { status: 403, body: { error: 'incident-closed' } };
+
+    let sinceSeq = null;
+    if (sinceSeqRaw !== null && sinceSeqRaw !== undefined && sinceSeqRaw !== '') {
+      const parsed = Number(sinceSeqRaw);
+      if (!Number.isInteger(parsed) || parsed < 0) return { status: 400, body: { error: 'invalid-since-seq' } };
+      sinceSeq = parsed;
+    }
+
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store',
+      connection: 'keep-alive',
+    });
+    const sub = { res, role: auth.session.role, participantId: auth.session.participantId };
+    const set = getSubscribers(incidentId);
+    set.add(sub);
+
+    if (sinceSeq !== null) {
+      for (const ev of (auth.incident.events ?? []).filter((e) => e.seq > sinceSeq)) {
+        res.write(`id: ${ev.seq}\nevent: ${ev.kind}\ndata: ${JSON.stringify(ev.kind === 'marker_added' ? { ...ev.payload, seq: ev.seq } : ev)}\n\n`);
+      }
+    }
+
+    const now = Date.now();
+    res.write(`id: ${auth.incident.nextSeq ?? 0}\nevent: snapshot\ndata: ${JSON.stringify({
+      incidentId: auth.incident.incidentId,
+      status: auth.incident.status,
+      latestSeq: auth.incident.nextSeq ?? 0,
+      participants: auth.incident.participants.map((p) => ({ ...p, freshness: computeParticipantFreshness(p, now) })),
+      markers: auth.incident.markers,
+    })}\n\n`);
+
+    req.on('close', () => set.delete(sub));
+    return null;
+  }
+
+  function closeAllStreams() {
+    for (const incidentId of subscribers.keys()) {
+      closeAllSubscribers(incidentId, 'server-shutdown');
+    }
+  }
+
+  return {
+    createIncident,
+    joinIncident,
+    getIncident,
+    updatePosition,
+    addMarker,
+    closeIncident,
+    openStream,
+    closeAllStreams,
+  };
+}

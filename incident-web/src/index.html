@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Live Incident Response (Isolated Slice)</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; }
+    .lir-shell { max-width: 960px; margin: 0 auto; padding: 12px; }
+    .lir-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .lir-join form { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+    .lir-join input, .lir-join button { min-height: 44px; padding: 8px 12px; font-size: 16px; }
+    .lir-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    .lir-panel { background: #1e293b; border-radius: 8px; padding: 12px; }
+    .badge { padding: 2px 6px; border-radius: 4px; font-size: 12px; text-transform: uppercase; }
+    .badge-live { background: #15803d; }
+    .badge-delayed { background: #b45309; }
+    .badge-stale, .badge-disconnected { background: #b91c1c; }
+    .badge-unavailable, .badge-unknown { background: #475569; }
+    @media (min-width: 768px) {
+      .lir-join form { flex-direction: row; }
+      .lir-grid { grid-template-columns: 1fr 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/src/app.mjs"></script>
+</body>
+</html>
