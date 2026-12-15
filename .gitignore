@@ -5,7 +5,12 @@
 **/node_modules/
 
 # Generated telemetry datasets, pilot outputs, and test artifacts
-generator/output/
+# Keep only the latest v4 dataset manifest & quality report in git (exclude 767 MB NDJSON & private eval)
+generator/output/*
+!generator/output/campaign-42-v4-19bfd497-42a9-49b4-9665-02c1502a0a08/
+generator/output/campaign-42-v4-19bfd497-42a9-49b4-9665-02c1502a0a08/*
+!generator/output/campaign-42-v4-19bfd497-42a9-49b4-9665-02c1502a0a08/manifest.json
+!generator/output/campaign-42-v4-19bfd497-42a9-49b4-9665-02c1502a0a08/quality-report.json
 playwright-report/
 test-results/
 

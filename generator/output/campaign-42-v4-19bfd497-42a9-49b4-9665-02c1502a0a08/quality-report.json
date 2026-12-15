@@ -1,0 +1,45 @@
+{
+  "verdict": "INCONCLUSIVE",
+  "checks": [
+    {
+      "id": "artifact-integrity-and-run-uniqueness",
+      "verdict": "PASS",
+      "detail": []
+    },
+    {
+      "id": "stress-count",
+      "verdict": "PASS",
+      "detail": 20
+    },
+    {
+      "id": "unavailable-evidence",
+      "verdict": "PASS",
+      "detail": [
+        "test-stress-ext-001",
+        "test-stress-ext-002",
+        "test-stress-ext-003",
+        "test-stress-ext-004"
+      ]
+    },
+    {
+      "id": "original-scenario-family-isolation",
+      "verdict": "INCONCLUSIVE",
+      "detail": "Original campaign has no complete independently verified scenario-family lineage."
+    },
+    {
+      "id": "clock-error-bound",
+      "verdict": "INCONCLUSIVE",
+      "detail": "Recorded same-host drift is an estimate, not a demonstrated hard timestamp-error bound."
+    },
+    {
+      "id": "independent-review-and-product-evidence",
+      "verdict": "INCONCLUSIVE",
+      "detail": "Human review and isolated browser/product evidence are not recorded in this artifact."
+    },
+    {
+      "id": "blind-evaluation-isolation",
+      "verdict": "INCONCLUSIVE",
+      "detail": "Evaluation metadata is in a separate file; access isolation from the verdict component has not been implemented or tested."
+    }
+  ]
+}
