@@ -403,6 +403,27 @@ This boundary requires actual access controls or narrowly scoped interfaces and 
 
 **Thresholds:** the existing 1,000 ms / three-interval rule is a provisional telemetry test policy, not an assignment or safety standard. Keep it configurable, versioned and validated with uncertainty boundaries and event-driven exceptions. Map coordinate tolerance requires explicit coordinate system, projection, device precision and uncertainty; no number is approved. Video requires frame-progress and identity evidence, a documented sampling interval/tolerance, and tests for static scenes before deciding freeze; a label or unchanged image alone is insufficient. These values remain open pending measurement and review.
 
+**Current contract spike:** [testing-system/](testing-system/README.md) contains draft JSON schemas for requirement, finding and budgets, proposed tool argument shapes, a minimal allowlist projection and a fixture-level freshness comparison. It uses no selected provider. It is not the controller, a schema-validation service, or a security sandbox; the seven tools, hard limits, product adapters and enforced blind boundary remain unimplemented. Its tests demonstrate only the stated fixture behavior and must not be presented as product or security verification. For the comparison of possible models, see [DecisionModelAssessment.md](DecisionModelAssessment.md).
+
+### 8.7 Blind investigation: execution and acceptance
+
+The following is a proposed implementation boundary, not a capability of the current contract spike:
+
+1. A privileged evaluation orchestrator selects an isolated scenario and holds its injection configuration and expected evaluation outcome. The investigator receives an opaque run reference, user goal, permitted requirements and observations; identifiers, timing, paths, tool descriptions and error messages must not disclose the injection choice.
+2. Run the investigator under a separate identity and process or container, with no access to evaluator storage, inherited credentials, unrestricted networking or administrative controls. The controller authorizes each call against its run, participant and observation window. Validate tool arguments and results, enforce schemas and budgets outside the model, and fail closed on authorization or validation errors.
+3. Build observations from explicitly permitted fields with strict type, size and nested-content validation. Sanitize tool results, screenshots and traces for hidden metadata and secrets; treat their remaining content as untrusted. An allowlist alone cannot prevent a permitted value, visible product behavior or timing from revealing a scenario, so assess realistic indirect leaks and restrict or normalize where practical without destroying relevant evidence.
+4. Finalize and integrity-protect the finding before the evaluator can compare it with the private injection record. Preserve the original finding; record any later correction or human override as a separate, attributed event. Keep evaluation-only material out of investigator tools and participant reports.
+
+**Acceptance:** an independent test must attempt file, environment, network, tool, nested-field, encoded-content and error-message access to seeded private canaries; verify denial and absence from model-facing inputs and traces. Also test scenario-ID and timing leakage, cross-run access and early disclosure. Review the configuration and inspect actual tool traffic; passing canary tests alone does not prove that every possible side channel is closed. Until this boundary is implemented and reviewed, results may be useful development evidence but must not be called blind evaluation.
+
+### 8.8 Browser evidence and independent checks
+
+For each isolated test, record product build and configuration, scenario and requirement versions, participant identity and authorization context, selected device, browser/viewport, observation window, and relevant source, backend and browser event references. Capture a screenshot or trace when it helps a person verify what was visible; redact secrets and sensitive data before retention or model transfer. Use separate browser contexts and an isolated backend state; verify the target is a test instance before enabling reset or fault controls.
+
+Compare independent observations against an approved requirement and a separately reviewed expected outcome. A DOM value or API response alone does not prove a person could see the information; include visible-state evidence when the requirement concerns presentation. Record observer failures and clock uncertainty. If the required view, causal ordering or time comparison cannot be established, return `INCONCLUSIVE`; use `BLOCKED` when a prerequisite prevents the test from running. Never infer a user-visible failure solely from a missing screenshot or a disconnected collector.
+
+**Acceptance:** demonstrate healthy and independently injected cases for two-participant disconnect/reconnect and a distinct shared-state defect, plus missing-evidence and unauthorized-access cases. A reviewer must be able to follow each finding from requirement to observations, rule and verdict, and reproduce the scenario in the isolated stack. Browser scripts and fixture-only checks do not satisfy this gate until executed against the actual isolated product.
+
 ## 9. Explainability, evidence, security, and compliance perspective
 
 ### 9.1 Finding contract
@@ -476,6 +497,18 @@ The signature demo is a two-participant reconnect scenario: one participant disc
 
 Generator unit and isolated worker tests exist, as does a browser-test script. The workspace documentation records that live browser/video/multi-user execution was not verified because the isolated environment was unavailable; a syntax check is not a product test. The existing browser script can reset simulator state and inject faults, so it must not be pointed at an active user stack. The product-aware agent, enforced blind boundary, and full incident workflows must not be described as completed unless separately implemented and demonstrated.
 
+### 11.4 Map and media tolerance validation
+
+These are separate, pending validation activities; no numeric production tolerances are approved by this document.
+
+| Check | Measurement and decision | Required validation before a pass can be claimed |
+| --- | --- | --- |
+| Geographic position and identity | Compare the selected device's timestamped coordinates with the rendered marker using a declared coordinate reference, units and projection. Account for source precision, transformation, timing uncertainty and movement; screen-pixel comparison alone changes with zoom. | Independently reviewed known points, movement and boundary cases, wrong-device attribution, stale positions and projection/rounding cases. Establish and version the error budget and acceptable tolerance for the actual use. Return `INCONCLUSIVE` when timing, identity or transform evidence is insufficient. |
+| Shared geometry | Compare the same authorized marker or geometry and version across participants, including edits, reconnect and ordering. | Known coordinates and concurrent/edit/replay cases, with audience and version evidence. Define geometry and conflict rules before choosing comparison thresholds. |
+| Video feed and progression | Verify selected-device/feed identity and use available decoded-frame counters, timestamps and playback state over a documented observation window. Image similarity can supplement these signals but cannot alone distinguish a static scene from a frozen feed. | Controlled moving and static scenes, frozen frames, stalled transport, delayed playback, wrong feed, reconnect and missing instrumentation. Approve sampling and timeout rules against measured behavior; return `INCONCLUSIVE` when frame progress or feed identity cannot be established. |
+
+Record tool, browser, media pipeline, sampling method, policy and calibration versions alongside raw measurements. Revalidate when relevant implementation or environment changes. A video-status flag is not evidence of decoded frame progress, and telemetry freshness must not be reused as video freshness without a separately validated policy.
+
 ## 12. Technology, deployment, and operations
 
 ### 12.1 Proposed optimal stack and open choices
@@ -499,6 +532,10 @@ The following is a recommendation for this assignment's scope, developer familia
 | Local deployment | A root-level Docker Compose setup with private networks and explicitly isolated test instances | Separate local processes are acceptable if equivalently isolated. Production orchestration and hosting remain open; do not bind unauthenticated test controls publicly. |
 
 **Selection process:** first record the concrete workload, security and offline constraints; then prototype the smallest viable option; measure correctness, resource use, recoverability, developer effort and operating cost; finally document the choice and rejected alternatives. No tool, version, cloud provider, database, broker, model provider, or production deployment is approved merely by its presence in this document. The incident product needs durable history beyond the reference's in-memory retained telemetry.
+
+**Model routing for the initial scope:** start with one explicitly configured general-purpose investigation model behind the provider-neutral adapter, not an automatic multi-model system. Deterministic checks handle measurable facts; the model may select permitted observations and explain evidence under controller supervision. The controller validates every response and tool call, enforces the same budget and blind boundary regardless of provider, and records the actual model, version, configuration and failure. If the model is unavailable or a required input cannot be processed, preserve independently supported check results and mark the affected investigation `BLOCKED` or `INCONCLUSIVE` as appropriate.
+
+Local and hosted providers are alternatives to evaluate, not an implicit fallback chain. Before any hosted call, an explicit policy must authorize the provider, region, retention terms and specific data classes; minimize and redact approved inputs. Never send restricted incident evidence to a hosted service merely because local inference failed. A later routing policy may select an approved model based on evidence modality, data classification, availability, measured quality, latency and cost, with bounded retries and an auditable route decision. Optional lightweight decision-model triage is deferred and is not a delivery dependency; it cannot override deterministic evidence or the four-verdict contract.
 
 ### 12.2 Operational lifecycle
 

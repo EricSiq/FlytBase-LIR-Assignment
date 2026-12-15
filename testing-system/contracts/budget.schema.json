@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:incident-testing:budget:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["maxToolCalls", "maxModelCalls", "maxWallClockMs", "maxArtifactBytes"],
+  "properties": {
+    "maxToolCalls": { "type": "integer", "minimum": 0, "maximum": 1000 },
+    "maxModelCalls": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "maxWallClockMs": { "type": "integer", "minimum": 1, "maximum": 3600000 },
+    "maxArtifactBytes": { "type": "integer", "minimum": 1, "maximum": 104857600 }
+  }
+}

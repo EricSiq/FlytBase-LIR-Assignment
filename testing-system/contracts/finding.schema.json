@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:incident-testing:finding:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "findingId", "requirementId", "requirementVersion", "scenarioId", "runId", "verdict", "evidenceRefs", "ruleId", "policyVersion", "observedAt", "uncertainty", "reproduction"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "findingId": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "requirementId": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "requirementVersion": { "type": "string", "minLength": 1, "maxLength": 40 },
+    "scenarioId": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "runId": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "verdict": { "enum": ["PASS", "FAIL", "INCONCLUSIVE", "BLOCKED"] },
+    "evidenceRefs": { "type": "array", "maxItems": 100, "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,100}$" } },
+    "ruleId": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "policyVersion": { "type": "string", "minLength": 1, "maxLength": 40 },
+    "observedAt": { "type": "string", "format": "date-time" },
+    "uncertainty": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 500 } },
+    "reproduction": { "type": "string", "maxLength": 2000 },
+    "modelTrace": {
+      "anyOf": [
+        { "type": "null" },
+        { "type": "object", "additionalProperties": false, "required": ["provider", "model", "promptTemplateVersion", "traceRefs", "redaction"],
+          "properties": {
+            "provider": { "type": "string", "maxLength": 100 },
+            "model": { "type": "string", "maxLength": 150 },
+            "promptTemplateVersion": { "type": "string", "maxLength": 80 },
+            "traceRefs": { "type": "array", "maxItems": 50, "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,100}$" } },
+            "redaction": { "type": "string", "maxLength": 500 }
+          }
+        }
+      ]
+    },
+    "humanReview": {
+      "anyOf": [
+        { "type": "null" },
+        { "type": "object", "additionalProperties": false, "required": ["reviewStatus", "reviewEvidenceRef"],
+          "properties": { "reviewStatus": { "enum": ["unreviewed", "confirmed", "overridden"] }, "reviewEvidenceRef": { "type": ["string", "null"], "maxLength": 100 } }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    { "if": { "properties": { "verdict": { "enum": ["PASS", "FAIL"] } } }, "then": { "properties": { "evidenceRefs": { "minItems": 1 } } } },
+    { "if": { "properties": { "verdict": { "enum": ["INCONCLUSIVE", "BLOCKED"] } } }, "then": { "properties": { "uncertainty": { "minItems": 1 } } } }
+  ]
+}

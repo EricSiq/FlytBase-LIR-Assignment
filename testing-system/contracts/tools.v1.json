@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "status": "proposed-not-implemented",
+  "tools": {
+    "list_requirements": {
+      "type": "object", "additionalProperties": false, "required": ["scenarioId"],
+      "properties": { "scenarioId": { "$ref": "#/$defs/id" } }
+    },
+    "start_isolated_scenario": {
+      "type": "object", "additionalProperties": false, "required": ["scenarioId"],
+      "properties": { "scenarioId": { "$ref": "#/$defs/id" } }
+    },
+    "observe_participant": {
+      "type": "object", "additionalProperties": false, "required": ["runId", "participantId"],
+      "properties": { "runId": { "$ref": "#/$defs/id" }, "participantId": { "$ref": "#/$defs/id" } }
+    },
+    "read_redacted_window": {
+      "type": "object", "additionalProperties": false, "required": ["runId", "participantId", "fromUtcMs", "toUtcMs"],
+      "properties": { "runId": { "$ref": "#/$defs/id" }, "participantId": { "$ref": "#/$defs/id" }, "fromUtcMs": { "type": "integer", "minimum": 0 }, "toUtcMs": { "type": "integer", "minimum": 0 } }
+    },
+    "run_deterministic_check": {
+      "type": "object", "additionalProperties": false, "required": ["runId", "checkId"],
+      "properties": { "runId": { "$ref": "#/$defs/id" }, "checkId": { "$ref": "#/$defs/id" } }
+    },
+    "save_evidence": {
+      "type": "object", "additionalProperties": false, "required": ["runId", "evidenceIds"],
+      "properties": { "runId": { "$ref": "#/$defs/id" }, "evidenceIds": { "type": "array", "minItems": 1, "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } } }
+    },
+    "request_additional_observation": {
+      "type": "object", "additionalProperties": false, "required": ["runId", "participantId", "observationType"],
+      "properties": { "runId": { "$ref": "#/$defs/id" }, "participantId": { "$ref": "#/$defs/id" }, "observationType": { "enum": ["connection", "selected-drone", "freshness", "position"] } }
+    }
+  },
+  "$defs": { "id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,80}$" } },
+  "controllerRequirements": [
+    "Authenticate and authorize the caller and the isolated target independently of agent input.",
+    "Allow only preconfigured run, scenario, participant, check, and evidence IDs.",
+    "Reject backwards, overlong, future, or unauthorized windows with a configured duration cap.",
+    "Enforce deadlines, byte and tool/model budgets, cancellation, redaction, and trace recording.",
+    "Never accept an arbitrary URL, filesystem path, command, injection identifier, or raw fault control."
+  ]
+}
