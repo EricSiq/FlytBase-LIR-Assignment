@@ -63,6 +63,9 @@ export async function evaluateHealthyDefectPair({
           displayedState: c.displayedState,
           displayedSeq: c.displayedSeq,
           targetSeq: c.targetSeq,
+          ...(c.expectedMarkerId && Array.isArray(c.visibleMarkerIds)
+            ? { expectedMarkerVisible: c.visibleMarkerIds.includes(c.expectedMarkerId) }
+            : {}),
           evidenceRefs: [item.evidenceRef],
         }, { canaries }),
         run_deterministic_check: () => {
@@ -80,6 +83,10 @@ export async function evaluateHealthyDefectPair({
             observedAtUtcMs: c.observedAtUtcMs,
             connectionStatus: c.connectionStatus,
           });
+          if (detFinding.verdict === 'PASS' && c.expectedMarkerId && Array.isArray(c.visibleMarkerIds)
+            && !c.visibleMarkerIds.includes(c.expectedMarkerId)) {
+            detFinding = { ...detFinding, verdict: 'FAIL', uncertainty: ['marker-missing-in-browser-B'] };
+          }
           return { verdict: detFinding.verdict, evidenceRefs: detFinding.evidenceRefs, uncertainty: detFinding.uncertainty };
         },
       },
@@ -97,6 +104,9 @@ export async function evaluateHealthyDefectPair({
         displayedState: c.displayedState,
         displayedSeq: c.displayedSeq,
         targetSeq: c.targetSeq,
+        ...(c.expectedMarkerId && Array.isArray(c.visibleMarkerIds)
+          ? { expectedMarkerVisible: c.visibleMarkerIds.includes(c.expectedMarkerId) }
+          : {}),
       },
     }, { canaries });
 

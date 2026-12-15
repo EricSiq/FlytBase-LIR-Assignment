@@ -266,3 +266,11 @@
   - Live `runTwoBrowserSlice()` against healthy `createIncidentServer({})` → **`PASS`**, `C:\Users\erics\AppData\Local\Temp\testing-system-slice-1797336514399\{finding.json,evidence.json}`.
   - Live `runTwoBrowserSlice()` against defect `createIncidentServer({ INCIDENT_TEST_DEFECT: 'suppress-marker-for-part-3' })` → **`FAIL`** (`uncertainty: ["marker-missing-in-browser-B"]`), `C:\Users\erics\AppData\Local\Temp\testing-system-slice-1797336515309\{finding.json,evidence.json}`.
 - **Remaining uncertainty:** `blindEvaluationStatus` remains **`BLOCKED`** (`os-level-process-sandbox-unavailable`); live external Gemini/Groq calls remain **`BLOCKED`** (`owner-approval-required-for-external-calls`).
+
+### Live-Evidence Deterministic Baseline vs Provider Comparison (`2026-12-15T12:09:44.292Z`)
+- `cd testing-system; npm test` → exit `0`, **45/45 passed** (`7746.2141 ms`).
+- `evaluateHealthyDefectPair()` on live Chromium `runTwoBrowserSlice()` evidence (healthy server vs `INCIDENT_TEST_DEFECT=suppress-marker-for-part-3`):
+  - `deterministicCounts`: `total: 2, PASS: 1, FAIL: 1` (`case-1`: `PASS`, `case-2`: `FAIL`).
+  - `modelCounts` (`provider: gemini`, `gemini-3.8-flash`): `total: 2, BLOCKED: 2` (`owner-approval-required-for-external-calls`; zero external calls made).
+  - `blindEvaluationStatus`: **`BLOCKED`** (`os-level-process-sandbox-unavailable`, `leakageDetected: false`).
+  - Artifacts: `C:\Users\erics\AppData\Local\Temp\pair-eval-M5KzQB\locked\{case-1,case-2}\manifest.json`.
