@@ -25,7 +25,7 @@ export async function runProviderSmokeTest({
   timeoutMs = 10000,
   fetchImpl = fetch,
 } = {}) {
-  const effectiveEnv = envPath ? loadLocalEnv(envPath, env) : env;
+  const effectiveEnv = approvedForExternalCalls === true && envPath ? loadLocalEnv(envPath, env) : env;
   const cappedTokens = Math.min(Math.max(1, Number(maxTokens) || 128), 256);
   const promptPayload = redactValue({ ...SYNTHETIC_SMOKE_OBSERVATION });
 

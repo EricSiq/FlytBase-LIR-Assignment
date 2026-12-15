@@ -45,6 +45,7 @@ export async function evaluateHealthyDefectPair({
 
   for (const item of pairs) {
     const c = item.input;
+    let detFinding = null;
     const ctrl = createScopedController({
       budget: { maxToolCalls: 6, maxModelCalls: 3, maxWallClockMs: 10000, maxArtifactBytes: 65536 },
       allowMutatingInProcess: false, // Mutating handlers disabled in-process without enforceable boundary.
@@ -65,7 +66,7 @@ export async function evaluateHealthyDefectPair({
           evidenceRefs: [item.evidenceRef],
         }, { canaries }),
         run_deterministic_check: () => {
-          const f = evaluateSliceOracleCase({
+          detFinding = evaluateSliceOracleCase({
             findingId: `f-${item.aliasId}`,
             scenarioId: 'sc-eval',
             runId: item.aliasId,
@@ -79,29 +80,14 @@ export async function evaluateHealthyDefectPair({
             observedAtUtcMs: c.observedAtUtcMs,
             connectionStatus: c.connectionStatus,
           });
-          return { verdict: f.verdict, evidenceRefs: f.evidenceRefs, uncertainty: f.uncertainty };
+          return { verdict: detFinding.verdict, evidenceRefs: detFinding.evidenceRefs, uncertainty: detFinding.uncertainty };
         },
       },
     });
 
     const detCheck = await ctrl.invoke('run_deterministic_check', { runId: item.aliasId, checkId: 'chk-oracle' });
-    const detVerdict = detCheck.ok ? detCheck.data.verdict : 'INCONCLUSIVE';
+    const detVerdict = detCheck.ok && detFinding ? detFinding.verdict : 'INCONCLUSIVE';
     detCounts[detVerdict] += 1;
-
-    const detFinding = evaluateSliceOracleCase({
-      findingId: `f-${item.aliasId}`,
-      scenarioId: 'sc-eval',
-      runId: item.aliasId,
-      observedAtIso: new Date().toISOString(),
-      evidenceRef: item.evidenceRef,
-      events: c.events,
-      targetSeq: c.targetSeq,
-      displayedState: c.displayedState,
-      displayedSeq: c.displayedSeq,
-      lastUpdateUtcMs: c.lastUpdateUtcMs,
-      observedAtUtcMs: c.observedAtUtcMs,
-      connectionStatus: c.connectionStatus,
-    });
 
     const blindedPrompt = blindForInvestigator({
       runId: item.aliasId,
