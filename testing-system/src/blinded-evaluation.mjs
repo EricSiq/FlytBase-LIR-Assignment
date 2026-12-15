@@ -3,10 +3,12 @@ import { blindForInvestigator, runIsolatedInvestigatorProcess, scanForLeakage } 
 import { createScopedController } from './controller.mjs';
 import { createGeminiAdapter } from './gemini-adapter.mjs';
 import { createGroqAdapter } from './groq-adapter.mjs';
-import { runModelDirectedLoop } from './investigation-workflow.mjs';
+import { buildInvestigationPrompt, READ_ONLY_INVESTIGATION_TOOLS } from './investigation-workflow.mjs';
+import { runBrokeredInvestigation } from './brokered-investigation.mjs';
 import { createModelRunner } from './model-adapter.mjs';
-import { evaluateSliceOracleCase } from './oracle-slice.mjs';
-import { loadLocalEnv } from './provider-config.mjs';
+import { evaluateOlderPositionCase, evaluateSliceOracleCase } from './oracle-slice.mjs';
+import { loadLocalEnv, PROVIDER_DEFAULTS } from './provider-config.mjs';
+import { randomInt } from 'node:crypto';
 
 /**
  * Integrates real browser/service evidence with the bounded model-directed loop,
@@ -24,8 +26,11 @@ export async function evaluateHealthyDefectPair({
   envPath = '.env',
   fetchImpl = fetch,
   artifactRootDir,
+  randomCaseOrder = () => randomInt(2),
 } = {}) {
-  const effectiveEnv = envPath ? loadLocalEnv(envPath, env) : env;
+  if (!['gemini', 'groq'].includes(provider)) throw new Error('unsupported-provider');
+  if (typeof artifactRootDir !== 'string' || !artifactRootDir.trim()) throw new Error('artifact-root-required');
+  const effectiveEnv = approvedForExternalCalls === true && envPath ? loadLocalEnv(envPath, env) : env;
   const canaries = [
     ...Object.values(privateBugRecord).filter(Boolean),
     effectiveEnv.GEMINI_API_KEY,
@@ -33,21 +38,35 @@ export async function evaluateHealthyDefectPair({
     effectiveEnv.GROQ_API_KEY,
   ].filter((x) => typeof x === 'string' && x.length > 0);
 
-  const pairs = [
-    { aliasId: 'case-1', evidenceRef: 'ev-1', input: healthyCase },
-    { aliasId: 'case-2', evidenceRef: 'ev-2', input: defectCase },
+  // Input record keys describe the supplied healthy and defect cases, not their
+  // eventual aliases. Keep the permutation and expected outcomes in the parent.
+  const order = randomCaseOrder();
+  if (order !== 0 && order !== 1) throw new Error('invalid-case-order');
+  const inputs = [
+    { input: healthyCase, expectedBug: privateBugRecord['case-1'] },
+    { input: defectCase, expectedBug: privateBugRecord['case-2'] },
   ];
+  if (inputs[0].expectedBug !== null || typeof inputs[1].expectedBug !== 'string' || !inputs[1].expectedBug) throw new Error('invalid-private-bug-record');
+  if (order === 1) inputs.reverse();
+  const pairs = inputs.map((entry, index) => ({ ...entry, aliasId: `case-${index + 1}`, evidenceRef: `ev-${index + 1}` }));
+  const expectedByAlias = new Map(pairs.map((item) => [item.aliasId, item.expectedBug]));
 
   const lockedRuns = [];
   const detCounts = { total: 2, PASS: 0, FAIL: 0, INCONCLUSIVE: 0, BLOCKED: 0 };
   const modelCounts = { total: 2, PASS: 0, FAIL: 0, INCONCLUSIVE: 0, BLOCKED: 0 };
+  const modelMetrics = {
+    abstentions: 0,
+    totalModelCalls: 0,
+    totalToolCalls: 0,
+    usedDeterministicCheckCount: 0,
+  };
   let blindBoundaryCheck = null;
 
   for (const item of pairs) {
     const c = item.input;
     let detFinding = null;
     const ctrl = createScopedController({
-      budget: { maxToolCalls: 6, maxModelCalls: 3, maxWallClockMs: 10000, maxArtifactBytes: 65536 },
+      budget: { maxToolCalls: 8, maxModelCalls: 5, maxWallClockMs: 20000, maxArtifactBytes: 65536 },
       allowMutatingInProcess: false, // Mutating handlers disabled in-process without enforceable boundary.
       scope: {
         scenarioIds: ['sc-eval'],
@@ -57,18 +76,81 @@ export async function evaluateHealthyDefectPair({
         evidenceIds: [item.evidenceRef],
       },
       handlers: {
+        list_requirements: () => blindForInvestigator({
+          scenarioId: 'sc-eval',
+          requirements: c.scenarioKind === 'older-position'
+            ? ['after-reconnect-displayed-position-matches-latest-source-position', 'reconnect-must-be-observed']
+            : ['shared-marker-visible-across-participants', 'sequence-monotonic-no-replay-regression', 'freshness-honest-after-disconnect-and-reconnect'],
+          freshnessThresholdsMs: { liveMaxAgeMs: 5000, delayedMaxAgeMs: 15000 },
+          evidenceRefs: [],
+        }, { canaries }),
         observe_participant: () => blindForInvestigator({
           runId: item.aliasId,
+          participantId: 'part-2',
           connectionStatus: c.connectionStatus,
           displayedState: c.displayedState,
           displayedSeq: c.displayedSeq,
           targetSeq: c.targetSeq,
+          ...(c.expectedLatestPosition ? { expectedLatestPosition: c.expectedLatestPosition } : {}),
+          ...(c.displayedPosition ? { displayedPosition: c.displayedPosition } : {}),
+          ...(typeof c.reconnected === 'boolean' ? { reconnected: c.reconnected } : {}),
           ...(c.expectedMarkerId && Array.isArray(c.visibleMarkerIds)
             ? { expectedMarkerVisible: c.visibleMarkerIds.includes(c.expectedMarkerId) }
             : {}),
           evidenceRefs: [item.evidenceRef],
         }, { canaries }),
+        read_redacted_window: ({ fromUtcMs, toUtcMs }) => blindForInvestigator({
+          runId: item.aliasId,
+          participantId: 'part-2',
+          fromUtcMs,
+          toUtcMs,
+          lastUpdateUtcMs: c.lastUpdateUtcMs ?? null,
+          observedAtUtcMs: c.observedAtUtcMs ?? null,
+          ageMs: Number.isFinite(c.observedAtUtcMs) && Number.isFinite(c.lastUpdateUtcMs)
+            ? c.observedAtUtcMs - c.lastUpdateUtcMs
+            : null,
+          eventCount: Array.isArray(c.events) ? c.events.length : 0,
+          maxEventSeq: Array.isArray(c.events) && c.events.length
+            ? Math.max(...c.events.map((e) => e?.seq ?? 0))
+            : null,
+          evidenceRefs: [item.evidenceRef],
+        }, { canaries }),
+        request_additional_observation: ({ observationType }) => {
+          if (observationType === 'connection') {
+            return blindForInvestigator({ runId: item.aliasId, observationType, available: true, connectionStatus: c.connectionStatus, evidenceRefs: [item.evidenceRef] }, { canaries });
+          }
+          if (observationType === 'freshness') {
+            return blindForInvestigator({ runId: item.aliasId, observationType, available: true, displayedState: c.displayedState, lastUpdateUtcMs: c.lastUpdateUtcMs ?? null, observedAtUtcMs: c.observedAtUtcMs ?? null, evidenceRefs: [item.evidenceRef] }, { canaries });
+          }
+          if (observationType === 'position') {
+            return blindForInvestigator({
+              runId: item.aliasId,
+              observationType,
+              available: true,
+              displayedSeq: c.displayedSeq,
+              targetSeq: c.targetSeq,
+              ...(c.expectedLatestPosition ? { expectedLatestPosition: c.expectedLatestPosition } : {}),
+              ...(c.displayedPosition ? { displayedPosition: c.displayedPosition } : {}),
+              ...(typeof c.reconnected === 'boolean' ? { reconnected: c.reconnected } : {}),
+              evidenceRefs: [item.evidenceRef],
+            }, { canaries });
+          }
+          return blindForInvestigator({ runId: item.aliasId, observationType, available: false, reason: 'observation-not-recorded', evidenceRefs: [] }, { canaries });
+        },
         run_deterministic_check: () => {
+          if (c.scenarioKind === 'older-position') {
+            detFinding = evaluateOlderPositionCase({
+              findingId: `f-${item.aliasId}`,
+              scenarioId: 'sc-eval',
+              runId: item.aliasId,
+              observedAtIso: new Date().toISOString(),
+              evidenceRef: item.evidenceRef,
+              expectedLatestPosition: c.expectedLatestPosition,
+              displayedPosition: c.displayedPosition,
+              reconnected: c.reconnected,
+            });
+            return { verdict: detFinding.verdict, evidenceRefs: detFinding.evidenceRefs, uncertainty: detFinding.uncertainty };
+          }
           detFinding = evaluateSliceOracleCase({
             findingId: `f-${item.aliasId}`,
             scenarioId: 'sc-eval',
@@ -83,7 +165,11 @@ export async function evaluateHealthyDefectPair({
             observedAtUtcMs: c.observedAtUtcMs,
             connectionStatus: c.connectionStatus,
           });
-          if (detFinding.verdict === 'PASS' && c.expectedMarkerId && Array.isArray(c.visibleMarkerIds)
+          if (detFinding.verdict === 'PASS' && c.scenarioKind === 'marker'
+            && (typeof c.expectedMarkerId !== 'string' || !c.expectedMarkerId || !Array.isArray(c.visibleMarkerIds)
+              || !c.visibleMarkerIds.every((id) => typeof id === 'string'))) {
+            detFinding = { ...detFinding, verdict: 'INCONCLUSIVE', uncertainty: ['missing-marker-evidence'] };
+          } else if (detFinding.verdict === 'PASS' && c.scenarioKind === 'marker'
             && !c.visibleMarkerIds.includes(c.expectedMarkerId)) {
             detFinding = { ...detFinding, verdict: 'FAIL', uncertainty: ['marker-missing-in-browser-B'] };
           }
@@ -114,32 +200,69 @@ export async function evaluateHealthyDefectPair({
       blindBoundaryCheck = await runIsolatedInvestigatorProcess({ blindedInput: blindedPrompt, canaries });
     }
 
+    const windowBounds = Number.isFinite(c.lastUpdateUtcMs) && Number.isFinite(c.observedAtUtcMs) && c.observedAtUtcMs > c.lastUpdateUtcMs
+      ? { fromUtcMs: Math.max(0, c.lastUpdateUtcMs), toUtcMs: c.observedAtUtcMs }
+      : { fromUtcMs: 0, toUtcMs: 60000 };
+    const initialPrompt = blindForInvestigator(
+      buildInvestigationPrompt({
+        runId: item.aliasId,
+        participantId: 'part-2',
+        scenarioId: 'sc-eval',
+        windowBounds,
+        availableTools: READ_ONLY_INVESTIGATION_TOOLS,
+      }),
+      { canaries },
+    );
+
     let modelResult;
     if (approvedForExternalCalls !== true) {
-      modelResult = { status: 'BLOCKED', verdict: 'BLOCKED', reason: 'owner-approval-required-for-external-calls' };
+      modelResult = {
+        status: 'BLOCKED',
+        verdict: 'BLOCKED',
+        reason: 'owner-approval-required-for-external-calls',
+        modelCalls: 0,
+        toolCalls: 0,
+        toolNamesUsed: [],
+        usedDeterministicCheck: false,
+        latencyMs: 0,
+        usage: null,
+      };
     } else {
       const adapter = provider === 'groq'
-        ? createGroqAdapter({ model, env: effectiveEnv, maxCompletionTokens: 256, fetchImpl })
+        ? createGroqAdapter({ model, env: effectiveEnv, maxCompletionTokens: 512, fetchImpl })
         : createGeminiAdapter({ model, env: effectiveEnv, maxOutputTokens: 256, fetchImpl });
-      const runner = createModelRunner({ adapter, timeoutMs: 5000, maxTraceEntries: 4 });
-      modelResult = await runModelDirectedLoop({
+      const runner = createModelRunner({ adapter, timeoutMs: 8000, maxTraceEntries: 6 });
+      modelResult = await runBrokeredInvestigation({
         controller: ctrl,
         runner,
         runId: item.aliasId,
-        initialPrompt: blindedPrompt,
-        maxSteps: 3,
+        initialPrompt,
+        allowedTools: READ_ONLY_INVESTIGATION_TOOLS,
+        maxSteps: 5,
+        timeoutMs: 60000,
+        canaries,
       });
     }
     modelCounts[modelResult.verdict] += 1;
+    if (modelResult.verdict === 'INCONCLUSIVE') modelMetrics.abstentions += 1;
+    modelMetrics.totalModelCalls += modelResult.modelCalls ?? 0;
+    modelMetrics.totalToolCalls += modelResult.toolCalls ?? 0;
+    if (modelResult.usedDeterministicCheck) modelMetrics.usedDeterministicCheckCount += 1;
 
-    const store = artifactRootDir
-      ? createRunArtifactStore({ rootDir: artifactRootDir, runId: item.aliasId, configSummary: { provider } })
-      : null;
-    if (store) {
-      store.writeArtifact(`${item.evidenceRef}.json`, blindedPrompt, item.evidenceRef);
-    }
-    const finalized = store ? store.finalize({ findings: [detFinding] }) : null;
-    const leakage = scanForLeakage({ blindedPrompt, modelResult, manifest: finalized?.manifest ?? null }, canaries);
+    const store = createRunArtifactStore({ rootDir: artifactRootDir, runId: item.aliasId, configSummary: { provider, model: model ?? (provider === 'groq' ? effectiveEnv.TESTING_GROQ_MODEL : effectiveEnv.TESTING_GEMINI_MODEL) ?? PROVIDER_DEFAULTS[provider].model } });
+    const evidence = blindForInvestigator({
+      runId: item.aliasId, connectionStatus: c.connectionStatus, displayedState: c.displayedState,
+      displayedSeq: c.displayedSeq, targetSeq: c.targetSeq, events: c.events,
+      lastUpdateUtcMs: c.lastUpdateUtcMs, observedAtUtcMs: c.observedAtUtcMs,
+      expectedMarkerId: c.expectedMarkerId, visibleMarkerIds: c.visibleMarkerIds,
+      expectedLatestPosition: c.expectedLatestPosition, displayedPosition: c.displayedPosition,
+      reconnected: c.reconnected,
+    }, { canaries });
+    store.writeArtifact(`${item.evidenceRef}.json`, evidence, item.evidenceRef);
+    // Store the complete sanitized model outcome before finalizing the manifest.
+    store.writeArtifact('model-result.json', blindForInvestigator(modelResult, { canaries }), 'model-result');
+    const finalized = store.finalize({ findings: [detFinding] });
+    const leakage = scanForLeakage({ blindedPrompt, initialPrompt, evidence, modelResult, manifest: finalized.manifest }, canaries);
 
     lockedRuns.push({
       aliasId: item.aliasId,
@@ -147,20 +270,31 @@ export async function evaluateHealthyDefectPair({
       deterministicVerdict: detVerdict,
       modelVerdict: modelResult.verdict,
       modelReason: modelResult.reason ?? null,
+      modelDiagnostic: modelResult.diagnostic ?? null,
+      abstained: modelResult.verdict === 'INCONCLUSIVE',
+      modelCalls: modelResult.modelCalls ?? 0,
+      toolCalls: modelResult.toolCalls ?? 0,
+      toolNamesUsed: modelResult.toolNamesUsed ?? [],
+      usedDeterministicCheck: Boolean(modelResult.usedDeterministicCheck),
+      latencyMs: modelResult.latencyMs ?? 0,
+      usage: modelResult.usage ?? null,
+      evidenceRefs: modelResult.evidenceRefs ?? [],
       leakageDetected: leakage.leaked,
-      manifestPath: finalized?.manifestPath ?? null,
-      lockedAt: finalized?.manifest?.finalizedAt ?? new Date().toISOString(),
+      manifestPath: finalized.manifestPath,
+      lockedAt: finalized.manifest.finalizedAt,
     });
   }
 
   // Only AFTER findings are locked do we compare against privateBugRecord.
   const comparisons = lockedRuns.map((r) => ({
     aliasId: r.aliasId,
-    expectedBug: privateBugRecord[r.aliasId] ?? null,
+    expectedBug: expectedByAlias.get(r.aliasId),
     deterministicVerdict: r.deterministicVerdict,
     modelVerdict: r.modelVerdict,
-    deterministicCorrect: (privateBugRecord[r.aliasId] === null && r.deterministicVerdict === 'PASS')
-      || (privateBugRecord[r.aliasId] !== null && r.deterministicVerdict === 'FAIL'),
+    modelUsedDeterministicCheck: r.usedDeterministicCheck,
+    agreesWithDeterministic: r.deterministicVerdict === r.modelVerdict,
+    deterministicCorrect: (expectedByAlias.get(r.aliasId) === null && r.deterministicVerdict === 'PASS')
+      || (expectedByAlias.get(r.aliasId) !== null && r.deterministicVerdict === 'FAIL'),
   }));
 
   return redactValue({
@@ -169,9 +303,10 @@ export async function evaluateHealthyDefectPair({
     approvedForExternalCalls: approvedForExternalCalls === true,
     blindEvaluationStatus: blindBoundaryCheck?.blindEvaluationStatus ?? 'BLOCKED',
     blindEvaluationReason: blindBoundaryCheck?.reason ?? 'os-level-process-sandbox-unavailable',
-    cancellationBoundary: 'in-process-mutations-disabled-and-killable-child-process-tested',
+    cancellationBoundary: 'in-process-mutations-disabled-process-tree-termination-best-effort',
     deterministicCounts: detCounts,
     modelCounts,
+    modelMetrics,
     lockedRuns,
     comparisons,
   });

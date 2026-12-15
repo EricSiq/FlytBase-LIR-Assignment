@@ -4,7 +4,7 @@ import { createGroqAdapter } from '../src/groq-adapter.mjs';
 
 test('Groq never sends a request with an already aborted signal', async () => {
   let calls = 0;
-  const adapter = createGroqAdapter({ env: { GROQ_API: 'test-key' }, fetchImpl: async () => { calls++; } });
+  const adapter = createGroqAdapter({ model: 'qwen/qwen3.8-27b', env: { GROQ_API: 'test-key' }, fetchImpl: async () => { calls++; } });
   const ac = new AbortController(); ac.abort();
   await assert.rejects(adapter.complete({ prompt: 'test', signal: ac.signal }), /groq-cancelled/);
   assert.equal(calls, 0);
@@ -14,7 +14,7 @@ import { createModelRunner } from '../src/model-adapter.mjs';
 test('Groq adapter succeeds for qwen/qwen3.8-27b with mocked HTTP, enforces max_completion_tokens, and records usage without credentials', async () => {
   let capturedBody = null;
   let capturedHeaders = null;
-  const adapter = createGroqAdapter({
+  const adapter = createGroqAdapter({ model: 'qwen/qwen3.8-27b',
     env: { GROQ_API: 'gsk-secret-key-999' },
     maxCompletionTokens: 300,
     fetchImpl: async (_url, init) => {
@@ -54,7 +54,7 @@ test('Groq adapter succeeds for qwen/qwen3.8-27b with mocked HTTP, enforces max_
 test('Groq adapter handles refusal, malformed output, API errors, timeouts, cancellation, and no fallback', async () => {
   // Missing Groq key returns BLOCKED without falling back to Gemini.
   const noKeyRunner = createModelRunner({
-    adapter: createGroqAdapter({ env: { GEMINI_API_KEY: 'gem-only' } }),
+    adapter: createGroqAdapter({ model: 'qwen/qwen3.8-27b', env: { GEMINI_API_KEY: 'gem-only' } }),
   });
   const blocked = await noKeyRunner.run({ runId: 'run-1', prompt: 'x' });
   assert.equal(blocked.status, 'BLOCKED');
@@ -62,7 +62,7 @@ test('Groq adapter handles refusal, malformed output, API errors, timeouts, canc
 
   // Refusal via message.refusal.
   const refusalRunner = createModelRunner({
-    adapter: createGroqAdapter({
+    adapter: createGroqAdapter({ model: 'qwen/qwen3.8-27b',
       env: { GROQ_API: 'gsk-1' },
       fetchImpl: async () => ({
         ok: true,
@@ -80,7 +80,7 @@ test('Groq adapter handles refusal, malformed output, API errors, timeouts, canc
 
   // Malformed JSON / <think> output rejected.
   const malformedRunner = createModelRunner({
-    adapter: createGroqAdapter({
+    adapter: createGroqAdapter({ model: 'qwen/qwen3.8-27b',
       env: { GROQ_API: 'gsk-1' },
       fetchImpl: async () => ({
         ok: true,
@@ -96,7 +96,7 @@ test('Groq adapter handles refusal, malformed output, API errors, timeouts, canc
 
   // HTTP 503 API error sanitized.
   const errRunner = createModelRunner({
-    adapter: createGroqAdapter({
+    adapter: createGroqAdapter({ model: 'qwen/qwen3.8-27b',
       env: { GROQ_API: 'gsk-secret-leak-check' },
       fetchImpl: async () => ({ ok: false, status: 503 }),
     }),
@@ -109,7 +109,7 @@ test('Groq adapter handles refusal, malformed output, API errors, timeouts, canc
   // Timeout.
   const timeoutRunner = createModelRunner({
     timeoutMs: 25,
-    adapter: createGroqAdapter({
+    adapter: createGroqAdapter({ model: 'qwen/qwen3.8-27b',
       env: { GROQ_API: 'gsk-1' },
       timeoutMs: 20,
       fetchImpl: () => new Promise((resolve) => setTimeout(() => resolve({ ok: true, json: async () => ({}) }), 120)),
@@ -123,7 +123,7 @@ test('Groq adapter handles refusal, malformed output, API errors, timeouts, canc
   const ac = new AbortController();
   const cancelRunner = createModelRunner({
     timeoutMs: 500,
-    adapter: createGroqAdapter({
+    adapter: createGroqAdapter({ model: 'qwen/qwen3.8-27b',
       env: { GROQ_API: 'gsk-1' },
       fetchImpl: (_url, { signal }) => new Promise((_, reject) => {
         signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });

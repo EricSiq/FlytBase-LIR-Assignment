@@ -14,7 +14,7 @@ import {
 
 test('resolveProviderConfig enforces explicit provider selection, defaults, and no automatic fallback', () => {
   assert.equal(PROVIDER_DEFAULTS.gemini.model, 'gemini-3.8-flash');
-  assert.equal(PROVIDER_DEFAULTS.groq.model, 'qwen/qwen3.8-27b');
+  assert.equal(PROVIDER_DEFAULTS.groq.model, 'openai/gpt-oss-120b');
 
   // Unset provider never falls back even when both keys exist.
   const noProvider = resolveProviderConfig({
@@ -46,7 +46,7 @@ test('resolveProviderConfig supports GROQ_API, GROQ_API_KEY alias, and rejects c
     env: { GROQ_API: 'gsk-primary' },
   });
   assert.equal(primary.ok, true);
-  assert.equal(primary.safeSummary.model, 'qwen/qwen3.8-27b');
+  assert.equal(primary.safeSummary.model, 'openai/gpt-oss-120b');
   assert.equal(primary.safeSummary.credentialSource, 'GROQ_API');
   assert.equal(primary.safeSummary.endpoint, 'https://api.groq.com/openai/v1/chat/completions');
   assert.equal(JSON.stringify(primary.safeSummary).includes('gsk-primary'), false);

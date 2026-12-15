@@ -1,3 +1,4 @@
+import { MAP_CONTRACT_V1 } from '../../shared-contracts/src/validate.mjs';
 import { assertValidFinding } from './validate.mjs';
 
 function classifyAge(ageMs, { liveMaxAgeMs, delayedMaxAgeMs }) {
@@ -145,5 +146,253 @@ export function evaluateSliceOracleCase({
     verdict: displayedState === lowState ? 'PASS' : 'FAIL',
     evidenceRefs: [evidenceRef],
     uncertainty: displayedState === lowState ? [] : ['freshness-state-mismatch'],
+  });
+}
+
+/**
+ * Evaluates whether an older participant position overwrote a newer position after reconnect.
+ * Missing or incomplete source/browser position evidence yields INCONCLUSIVE, never PASS or FAIL.
+ */
+export function evaluateOlderPositionCase({
+  findingId = 'f-older-position-1',
+  requirementId = 'FR-3.1',
+  scenarioId = 'older-position-overwrites-newer',
+  runId = 'run-position-1',
+  observedAtIso = new Date().toISOString(),
+  evidenceRef = 'position-evidence-1',
+  expectedLatestPosition,
+  displayedPosition,
+  reconnected = null,
+  ruleId = 'slice-position-monotonic-v1',
+  policyVersion = 'provisional-v1',
+} = {}) {
+  const base = {
+    schemaVersion: 1,
+    findingId,
+    requirementId,
+    requirementVersion: 'v1',
+    scenarioId,
+    runId,
+    ruleId,
+    policyVersion,
+    observedAt: observedAtIso,
+    reproduction: 'older-position-overwrites-newer-after-reconnect',
+  };
+
+  if (reconnected !== true) {
+    return assertValidFinding({
+      ...base,
+      verdict: 'INCONCLUSIVE',
+      evidenceRefs: [evidenceRef],
+      uncertainty: ['reconnect-not-observed'],
+    });
+  }
+
+  const hasValidPos = (p) => Boolean(p) && Number.isFinite(p.lat) && Number.isFinite(p.lon) && Number.isInteger(p.seq);
+  if (!hasValidPos(expectedLatestPosition) || !hasValidPos(displayedPosition)) {
+    return assertValidFinding({
+      ...base,
+      verdict: 'INCONCLUSIVE',
+      evidenceRefs: [evidenceRef],
+      uncertainty: ['insufficient-position-evidence'],
+    });
+  }
+
+  if (displayedPosition.seq < expectedLatestPosition.seq) {
+    return assertValidFinding({
+      ...base,
+      verdict: 'FAIL',
+      evidenceRefs: [evidenceRef],
+      uncertainty: ['older-position-overwrote-newer'],
+    });
+  }
+
+  if (displayedPosition.seq > expectedLatestPosition.seq) {
+    return assertValidFinding({ ...base, verdict: 'INCONCLUSIVE', evidenceRefs: [evidenceRef], uncertainty: ['displayed-sequence-ahead-of-source-evidence'] });
+  }
+
+  if (displayedPosition.lat !== expectedLatestPosition.lat || displayedPosition.lon !== expectedLatestPosition.lon) {
+    return assertValidFinding({
+      ...base,
+      verdict: 'FAIL',
+      evidenceRefs: [evidenceRef],
+      uncertainty: ['displayed-position-mismatch'],
+    });
+  }
+
+  return assertValidFinding({
+    ...base,
+    verdict: 'PASS',
+    evidenceRefs: [evidenceRef],
+    uncertainty: [],
+  });
+}
+
+/**
+ * Evaluates a T4.3 map coordinate/identity placement check against MAP_CONTRACT_V1.
+ * Missing coordinate/identity/timestamp evidence or unsupported CRS yields INCONCLUSIVE.
+ */
+export function evaluateMapPlacementCase({
+  findingId = 'f-map-1',
+  requirementId = 'FR-2.3',
+  scenarioId = 'map-coordinate-attribution',
+  runId = 'run-map-1',
+  observedAtIso = new Date().toISOString(),
+  evidenceRef = 'map-evidence-1',
+  expected,
+  observed,
+  provisionalToleranceDeg = MAP_CONTRACT_V1.provisionalToleranceDeg,
+  ruleId = 'slice-map-crs-v1',
+  policyVersion = MAP_CONTRACT_V1.policyVersion,
+} = {}) {
+  const base = {
+    schemaVersion: 1,
+    findingId,
+    requirementId,
+    requirementVersion: 'v1',
+    scenarioId,
+    runId,
+    ruleId,
+    policyVersion,
+    observedAt: observedAtIso,
+    reproduction: 'provisional-unapproved-tolerance; video-T2.6-T4.4-incomplete',
+  };
+
+  const validEntity = (x) => Boolean(x)
+    && typeof x.entityId === 'string' && x.entityId.length > 0
+    && Number.isFinite(x.lat) && Number.isFinite(x.lon)
+    && Number.isFinite(x.timestampUtcMs);
+
+  if (!validEntity(expected) || !validEntity(observed)) {
+    return assertValidFinding({
+      ...base,
+      verdict: 'INCONCLUSIVE',
+      evidenceRefs: [evidenceRef],
+      uncertainty: ['insufficient-map-evidence'],
+    });
+  }
+
+  if (observed.coordinateSystem !== MAP_CONTRACT_V1.coordinateSystem) {
+    return assertValidFinding({
+      ...base,
+      verdict: 'INCONCLUSIVE',
+      evidenceRefs: [evidenceRef],
+      uncertainty: ['unsupported-coordinate-system'],
+    });
+  }
+
+  if (!Number.isFinite(provisionalToleranceDeg) || provisionalToleranceDeg < 0 || observed.timestampUtcMs !== expected.timestampUtcMs) {
+    return assertValidFinding({ ...base, verdict: 'INCONCLUSIVE', evidenceRefs: [evidenceRef], uncertainty: ['invalid-tolerance-or-time-mismatch'] });
+  }
+
+  if (observed.entityId !== expected.entityId) {
+    return assertValidFinding({
+      ...base,
+      verdict: 'FAIL',
+      evidenceRefs: [evidenceRef],
+      uncertainty: ['wrong-device-attribution'],
+    });
+  }
+
+  const latErr = Math.abs(observed.lat - expected.lat);
+  const lonErr = Math.abs(observed.lon - expected.lon);
+  if (latErr > provisionalToleranceDeg || lonErr > provisionalToleranceDeg) {
+    return assertValidFinding({
+      ...base,
+      verdict: 'FAIL',
+      evidenceRefs: [evidenceRef],
+      uncertainty: ['map-coordinate-exceeds-provisional-tolerance'],
+    });
+  }
+
+  return assertValidFinding({
+    ...base,
+    verdict: 'PASS',
+    evidenceRefs: [evidenceRef],
+    uncertainty: [],
+  });
+}
+
+/**
+ * Evaluates T2.6/T4.4 video feed identity and decoded-frame progress.
+ * Unavailable media source yields BLOCKED; missing decoded-frame evidence yields INCONCLUSIVE.
+ */
+export function evaluateVideoFeedCase({
+  findingId = 'f-video-1',
+  requirementId = 'FR-2.3',
+  scenarioId = 'video-decoded-frame-progress',
+  runId = 'run-video-1',
+  observedAtIso = new Date().toISOString(),
+  evidenceRef = 'video-evidence-1',
+  mediaSourceAvailable = false,
+  expectedFeedId = null,
+  observedFeedId = null,
+  statusBadge = null,
+  decodedFramesBefore = null,
+  decodedFramesAfter = null,
+  ruleId = 'slice-video-frames-v1',
+  policyVersion = 'provisional-v1',
+} = {}) {
+  const base = {
+    schemaVersion: 1,
+    findingId,
+    requirementId,
+    requirementVersion: 'v1',
+    scenarioId,
+    runId,
+    ruleId,
+    policyVersion,
+    observedAt: observedAtIso,
+    reproduction: 'video-T2.6-T4.4-requires-isolated-media-source-and-decoded-frames',
+  };
+
+  if (mediaSourceAvailable !== true) {
+    return assertValidFinding({
+      ...base,
+      verdict: 'BLOCKED',
+      evidenceRefs: [],
+      uncertainty: ['media-service-unavailable'],
+    });
+  }
+
+  if (typeof expectedFeedId !== 'string' || !expectedFeedId
+    || typeof observedFeedId !== 'string' || !observedFeedId
+    || !Number.isSafeInteger(decodedFramesBefore) || decodedFramesBefore < 0
+    || !Number.isSafeInteger(decodedFramesAfter) || decodedFramesAfter < 0) {
+    return assertValidFinding({
+      ...base,
+      verdict: 'INCONCLUSIVE',
+      evidenceRefs: [evidenceRef],
+      uncertainty: ['insufficient-decoded-frame-evidence'],
+    });
+  }
+
+  if (observedFeedId !== expectedFeedId) {
+    return assertValidFinding({
+      ...base,
+      verdict: 'FAIL',
+      evidenceRefs: [evidenceRef],
+      uncertainty: ['wrong-video-feed-identity'],
+    });
+  }
+
+  if (decodedFramesAfter < decodedFramesBefore) {
+    return assertValidFinding({ ...base, verdict: 'INCONCLUSIVE', evidenceRefs: [evidenceRef], uncertainty: ['decoded-frame-counter-reset'] });
+  }
+
+  if (decodedFramesAfter === decodedFramesBefore) {
+    return assertValidFinding({
+      ...base,
+      verdict: statusBadge === 'live' ? 'FAIL' : 'INCONCLUSIVE',
+      evidenceRefs: [evidenceRef],
+      uncertainty: [statusBadge === 'live' ? 'frozen-video-displayed-as-live' : 'no-decoded-frame-progress'],
+    });
+  }
+
+  return assertValidFinding({
+    ...base,
+    verdict: 'PASS',
+    evidenceRefs: [evidenceRef],
+    uncertainty: [],
   });
 }

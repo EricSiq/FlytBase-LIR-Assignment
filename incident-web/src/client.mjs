@@ -41,6 +41,35 @@ export async function postSharedMarker(baseUrl, { incidentId, token, label, lat,
   return body;
 }
 
+export async function sendMessage(baseUrl, { incidentId, token, body, audience = 'all', urgency = 'normal', clientEventId }) {
+  const res = await fetch(`${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/messages`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ body, audience, urgency, sourceTimestampUtcMs: Date.now(), clientEventId }),
+  });
+  const payload = await res.json();
+  if (!res.ok) throw new Error(payload.error || `message-failed-${res.status}`);
+  return payload;
+}
+
+/** Records that this client received and parsed a message; it is not a read acknowledgement. */
+export async function acknowledgeMessage(baseUrl, { incidentId, token, messageId }) {
+  const res = await fetch(`${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/messages/${encodeURIComponent(messageId)}/receipt`, {
+    method: 'POST', headers: { authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(`receipt-failed-${res.status}`);
+  return res.json();
+}
+
+/** Explicit participant acknowledgement; does not imply comprehension or action. */
+export async function confirmMessage(baseUrl, { incidentId, token, messageId }) {
+  const res = await fetch(`${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/messages/${encodeURIComponent(messageId)}/acknowledgement`, {
+    method: 'POST', headers: { authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(`acknowledgement-failed-${res.status}`);
+  return res.json();
+}
+
 /**
  * Connects to the authenticated SSE stream using fetch streaming and dispatches parsed events.
  */

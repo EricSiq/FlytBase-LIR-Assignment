@@ -6,10 +6,13 @@ import { fetchIncidentState, joinIncident, postSharedMarker } from '../src/clien
 import {
   PROVISIONAL_THRESHOLDS_MS,
   applyMarkerEvent,
+  applyMessageEvent,
   applySnapshot,
+  applyHistoryPage,
   computeItemFreshness,
   createInitialViewState,
   renderParticipantView,
+  prioritizeAuthorizedMessages,
 } from '../src/state.mjs';
 
 test('two-participant slice renders join disable state, shared markers, and reconnect convergence', async () => {
@@ -119,4 +122,114 @@ test('responsive desktop and mobile shell includes viewport and breakpoint rules
   const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
   assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1"/);
   assert.match(html, /@media \(min-width: 768px\)/);
+});
+
+test('accessible messaging panel renders urgent, targeted, and client-receipt disclosures', () => {
+  let view = { ...createInitialViewState(), joinStatus: 'joined', connectionStatus: 'connected', participantId: 'part-2' };
+  view = applyMessageEvent(view, {
+    eventId: 'msg-1', actorId: 'part-1', createdAtUtcMs: 1000, audience: ['part-2'], urgency: 'urgent', body: 'Evacuate east bay', seq: 2,
+  });
+  view = applyMessageEvent(view, {
+    eventId: 'msg-1', actorId: 'part-1', createdAtUtcMs: 1000, audience: ['part-2'], urgency: 'urgent', body: 'Evacuate east bay', seq: 2,
+  });
+  assert.equal(view.messages.length, 1);
+  const html = renderParticipantView(view, 2000);
+  assert.match(html, /aria-live="polite"/);
+  assert.match(html, /role="status">URGENT</);
+  assert.match(html, /neither proves comprehension or action/);
+});
+
+test('map coordinate view renders CRS, selected entity, precision, unapproved tolerance, and incomplete video disclosures', () => {
+  const view = applySnapshot(createInitialViewState(), {
+    incidentId: 'inc-1',
+    latestSeq: 2,
+    participants: [
+      { participantId: 'part-2', name: 'Crew A', lastPosition: { lat: 12.9756, lon: 77.6012, sourceTimestampUtcMs: 5000, receivedAtUtcMs: 5000, seq: 2 } },
+    ],
+  });
+  const html = renderParticipantView({ ...view, connectionStatus: 'connected' }, 6000);
+  assert.match(html, /id="map-panel"/);
+  assert.match(html, /data-crs="WGS84"/);
+  assert.match(html, /data-selected-entity-id="part-2"/);
+  assert.match(html, /data-source-precision="4"/);
+  assert.match(html, /data-tolerance-approved="false"/);
+  assert.match(html, /Video feed \(T2\.6\/T4\.4\): incomplete\/unavailable/);
+  assert.match(html, /id="video-panel"[^>]*data-video-status="unavailable"[^>]*data-frame-progress="unknown"/);
+  assert.match(html, /Real drone feed unavailable/);
+});
+
+
+test('message draft remains escaped and unavailable recipients cannot silently become broadcast', () => {
+  const view = { ...createInitialViewState(), joinStatus: 'joined', participantId: 'part-2', messageDraft: { body: '<script>alert(1)</script>', audience: 'part-3', urgency: 'urgent' } };
+  const html = renderParticipantView(view);
+  assert.match(html, /value="&lt;script&gt;alert\(1\)&lt;\/script&gt;"/);
+  assert.match(html, /Selected recipient unavailable/);
+  assert.match(html, /<button type="submit" disabled>Send Message<\/button>/);
+});
+
+
+test('need-to-know ordering labels direct and urgent messages without removing authorized items', () => {
+  const messages = [
+    { eventId: 'normal', actorId: 'part-1', audience: 'all', urgency: 'normal', seq: 8 },
+    { eventId: 'urgent', actorId: 'part-1', audience: 'all', urgency: 'urgent', seq: 4 },
+    { eventId: 'direct', actorId: 'part-1', audience: ['part-2'], urgency: 'normal', seq: 1 },
+    { eventId: 'own', actorId: 'part-2', audience: ['part-3'], urgency: 'urgent', seq: 9 },
+    { eventId: 'direct-new', actorId: 'part-3', audience: ['part-2'], urgency: 'normal', seq: 6 },
+  ];
+  const ordered = prioritizeAuthorizedMessages(messages, 'part-2');
+  assert.deepEqual(ordered.map((item) => item.message.eventId), ['direct-new', 'direct', 'urgent', 'own', 'normal']);
+  assert.deepEqual(ordered.map((item) => item.relevance), ['Addressed to you', 'Addressed to you', 'Urgent incident-wide', 'Other authorized update', 'Other authorized update']);
+  assert.equal(messages[0].eventId, 'normal');
+  assert.equal(prioritizeAuthorizedMessages(messages, null).length, messages.length);
+});
+
+test('incident briefing retains qualifiers, escapes text and warns when disconnected', () => {
+  const view = { ...createInitialViewState(), joinStatus: 'joined', connectionStatus: 'reconnecting', participantId: 'part-2',
+    markers: [{ eventId: 'm1', seq: 1, label: '<possible leak>', actorId: 'part-1', createdAtUtcMs: 1000, receivedAtUtcMs: 1000, uncertainty: 'unverified report' }],
+    messages: [{ eventId: 'msg1', seq: 2, actorId: 'part-1', audience: 'all', urgency: 'urgent', body: 'Stay clear', createdAtUtcMs: 1000 }] };
+  const html = renderParticipantView(view, 50000);
+  assert.match(html, /id="incident-briefing"/);
+  assert.match(html, /&lt;possible leak&gt;/);
+  assert.match(html, /uncertainty: unverified report/);
+  assert.match(html, /Connection is not live/);
+  assert.match(html, /not a complete timeline/);
+  assert.match(html, /href="#message-list"/);
+  assert.match(renderParticipantView({ ...view, markers: [], messages: [] }, 50000), /does not establish that the area is safe/);
+});
+
+test('synthetic drone selection aligns coordinate view and disconnected freshness', () => {
+  const pos = (lat, lon) => ({ observedAtUtcMs: 1000, sourceTsUtcMs: 1000, sequence: 1, payload: { position: { latitude: lat, longitude: lon } } });
+  const state = { ...createInitialViewState(), joinStatus: 'joined', connectionStatus: 'connected', selectedDroneId: 'drone-2',
+    droneTelemetry: { status: 'connected', devices: [ { deviceId: 'drone-1', topics: { global_position: pos(1, 2) } }, { deviceId: 'drone-2', topics: { global_position: pos(3, 4) } } ] } };
+  const connected = renderParticipantView(state, 1200);
+  assert.match(connected, /id="map-panel"[^>]*data-selected-entity-id="drone-2"[^>]*data-selected-lat="3"/);
+  assert.match(connected, /Selected: <strong>drone-2<\/strong>/);
+  assert.match(connected, /Position: 3.00000, 4.00000; state live/);
+  assert.match(renderParticipantView({ ...state, connectionStatus: 'disconnected' }, 1200), /Position: 3.00000, 4.00000; state disconnected/);
+  assert.match(renderParticipantView({ ...state, droneTelemetry: { ...state.droneTelemetry, status: 'disconnected' } }, 1200), /Position: 3.00000, 4.00000; state disconnected/);
+});
+
+
+test('a missing selected drone does not silently switch the coordinate view to another entity', () => {
+  const state = { ...createInitialViewState(), joinStatus: 'joined', connectionStatus: 'connected', selectedDroneId: 'drone-2',
+    droneTelemetry: { status: 'connected', devices: [{ deviceId: 'drone-1', topics: { global_position: { observedAtUtcMs: 1000, sourceTsUtcMs: 1000, payload: { position: { latitude: 1, longitude: 2 } } } } }] },
+    participants: [{ participantId: 'part-1', name: 'Owner', lastPosition: { lat: 5, lon: 6 } }] };
+  const html = renderParticipantView(state, 1200);
+  assert.match(html, /Selected drone unavailable/);
+  assert.match(html, /id="map-panel"[^>]*data-selected-entity-id=""/);
+  assert.doesNotMatch(html, /data-selected-entity-id="drone-1"/);
+});
+
+
+test('history pages enforce incident scope and monotonic cursors', () => {
+  const initial = { ...createInitialViewState(), incidentId: 'inc-1', joinStatus: 'joined' };
+  const first = applyHistoryPage(initial, { incidentId: 'inc-1', readOnly: true, hasMore: true, events: [{ incidentId: 'inc-1', seq: 2, kind: 'message_added', actorId: 'part-1', payload: { body: '<unsafe>' } }] });
+  const second = applyHistoryPage(first, { incidentId: 'inc-1', readOnly: true, hasMore: false, events: [{ incidentId: 'inc-1', seq: 5, kind: 'marker_added', actorId: 'part-1', payload: { label: 'marker' } }] });
+  assert.equal(second.historyCursor, 5);
+  assert.equal(second.historyEvents.length, 2);
+  assert.match(renderParticipantView(second), /&lt;unsafe&gt;/);
+  assert.throws(() => applyHistoryPage(second, { incidentId: 'inc-2', readOnly: true, hasMore: false, events: [] }), /invalid-history-page/);
+  assert.throws(() => applyHistoryPage(second, { incidentId: 'inc-1', readOnly: true, hasMore: false, events: [{ incidentId: 'inc-1', seq: 5 }] }), /invalid-history-order/);
+  assert.throws(() => applyHistoryPage(second, { incidentId: 'inc-1', readOnly: true, hasMore: true, events: [] }), /invalid-history-page/);
+  assert.throws(() => applyHistoryPage(second, { incidentId: 'inc-1', readOnly: true, hasMore: false, events: [{ incidentId: 'inc-2', seq: 6 }] }), /invalid-history-scope/);
 });

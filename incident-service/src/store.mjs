@@ -15,10 +15,23 @@ export function createIncidentStore(dataDir, testRoot) {
     return JSON.parse(readFileSync(filePath, 'utf8'));
   }
 
+  const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+
   function saveAll(state) {
     assertSafeDataDir(dataDir, testRoot);
-    writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf8');
-    renameSync(tmpPath, filePath);
+    const payload = JSON.stringify(state, null, 2);
+    writeFileSync(tmpPath, payload, 'utf8');
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        renameSync(tmpPath, filePath);
+        return;
+      } catch (err) {
+        if ((err?.code !== 'EPERM' && err?.code !== 'EBUSY') || attempt === 4) {
+          throw err;
+        }
+        Atomics.wait(sleepBuf, 0, 0, 5);
+      }
+    }
   }
 
   return { loadAll, saveAll };

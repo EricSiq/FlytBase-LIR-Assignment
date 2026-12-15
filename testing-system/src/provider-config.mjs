@@ -9,7 +9,7 @@ export const PROVIDER_DEFAULTS = Object.freeze({
     authHeaderName: 'x-goog-api-key',
   }),
   groq: Object.freeze({
-    model: 'qwen/qwen3.8-27b',
+    model: 'openai/gpt-oss-120b',
     endpoint: 'https://api.groq.com/openai/v1/chat/completions',
     authHeaderName: 'authorization',
   }),

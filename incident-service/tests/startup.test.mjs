@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getOwnedTestRoot, loadConfig, safeConfigSummary } from '../src/config.mjs';
 import { createIncidentServer } from '../src/server.mjs';
+import { createIncidentStore } from '../src/store.mjs';
 
 test('starts on loopback with OS-assigned port, reports ready, and cleans up owned temp dir on close', async () => {
   const srv = createIncidentServer({ INCIDENT_ENV_MODE: 'isolated-test', INCIDENT_HOST: '127.0.0.1', INCIDENT_PORT: '0' });
@@ -159,4 +160,17 @@ test('safeConfigSummary returns only fixed allowlisted fields and drops extra or
   assert.equal('authToken' in summary, false);
   assert.equal('dataDir' in summary, false);
   assert.equal('arbitraryField' in summary, false);
+});
+
+test('createIncidentStore throws when atomic rename fails instead of falling back to non-atomic overwrite', () => {
+  const testRoot = getOwnedTestRoot();
+  const dataDir = mkdtempSync(join(testRoot, 'store-atomic-'));
+  try {
+    mkdirSync(join(dataDir, 'incidents.json'));
+    const store = createIncidentStore(dataDir, testRoot);
+    assert.throws(() => store.saveAll({ incidents: { 'inc-1': { id: 'inc-1' } } }));
+    assert.equal(statSync(join(dataDir, 'incidents.json')).isDirectory(), true);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
 });

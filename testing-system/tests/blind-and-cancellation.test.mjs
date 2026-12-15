@@ -162,37 +162,79 @@ test('controller disables in-process mutating handlers by default and killable c
     const workerScript = join(dir, 'slow-mutator.mjs');
     writeFileSync(workerScript, `
       import { writeFileSync } from 'node:fs';
-      setTimeout(() => { writeFileSync(${JSON.stringify(markerPath)}, 'mutated'); }, 350);
+      setTimeout(() => { writeFileSync(${JSON.stringify(markerPath)}, 'mutated'); }, 1200);
     `, 'utf8');
 
     await assert.rejects(
       () => runKillableToolProcess({ scriptPath: workerScript, timeoutMs: 25 }),
       /tool-timeout/,
     );
-    await new Promise((r) => setTimeout(r, 420));
+    await new Promise((r) => setTimeout(r, 1300));
     assert.equal(existsSync(markerPath), false);
 
-    // Grandchild / descendant cancellation test.
+    // The grandchild signals readiness before we request cancellation.
     const grandchildMarker = join(dir, 'grandchild-mutated.txt');
+    const readyPath = join(dir, 'grandchild-ready.txt');
     const grandchildScript = join(dir, 'grandchild.mjs');
     const parentScript = join(dir, 'spawner.mjs');
     writeFileSync(grandchildScript, `
       import { writeFileSync } from 'node:fs';
-      setTimeout(() => { writeFileSync(${JSON.stringify(grandchildMarker)}, 'grandchild'); }, 350);
+      writeFileSync(${JSON.stringify(readyPath)}, 'ready');
+      setTimeout(() => { writeFileSync(${JSON.stringify(grandchildMarker)}, 'grandchild'); }, 1500);
     `, 'utf8');
     writeFileSync(parentScript, `
       import { spawn } from 'node:child_process';
       spawn(process.execPath, [${JSON.stringify(grandchildScript)}], { stdio: 'ignore' });
-      setTimeout(() => {}, 5000);
+      setTimeout(() => {}, 10000);
     `, 'utf8');
 
-    await assert.rejects(
-      () => runKillableToolProcess({ scriptPath: parentScript, timeoutMs: 40 }),
-      /tool-timeout/,
-    );
-    await new Promise((r) => setTimeout(r, 420));
+    const abort = new AbortController();
+    const running = runKillableToolProcess({ scriptPath: parentScript, timeoutMs: 5000, signal: abort.signal });
+    const rejected = assert.rejects(running, /tool-cancelled/);
+    const deadline = Date.now() + 3000;
+    while (!existsSync(readyPath) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    const wasReady = existsSync(readyPath);
+    abort.abort();
+    await rejected;
+    assert.equal(wasReady, true, 'grandchild must start before cancellation');
+    await new Promise((r) => setTimeout(r, 1600));
     assert.equal(existsSync(grandchildMarker), false);
+
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('model boundary blocks canaries before provider calls and never returns canary values', async () => {
+  const secret = 'private-canary-12345';
+  let calls = 0;
+  const runner = createModelRunner({ adapter: createFakeLocalAdapter({ respond: () => { calls += 1; return { verdict: 'INCONCLUSIVE', summary: 'x', evidenceRefs: [], uncertainty: ['unknown'] }; } }) });
+  const ctrl = createScopedController({ budget: { maxToolCalls: 2, maxModelCalls: 2, maxWallClockMs: 5000, maxArtifactBytes: 4096 } });
+  const result = await runModelDirectedLoop({ controller: ctrl, runner, runId: 'run-1', initialPrompt: { value: secret }, canaries: [secret] });
+  assert.equal(result.verdict, 'BLOCKED');
+  assert.equal(result.reason, 'model-input-canary-detected');
+  assert.equal(calls, 0);
+  assert.equal(JSON.stringify(result).includes(secret), false);
+  const probe = await runIsolatedInvestigatorProcess({ blindedInput: { value: secret }, canaries: [secret] });
+  assert.equal(probe.reason, 'canary-detected-before-spawn');
+  assert.equal(JSON.stringify(probe).includes(secret), false);
+});
+
+test('model boundary blocks a canary returned by a tool before the next model call', async () => {
+  const secret = 'tool-secret-canary-456';
+  let calls = 0;
+  const runner = createModelRunner({ adapter: createFakeLocalAdapter({ respond: () => { calls += 1; return { action: 'call_tool', toolName: 'observe_participant', args: { runId: 'run-1', participantId: 'part-1' }, verdict: 'INCONCLUSIVE', summary: 'inspect', evidenceRefs: [], uncertainty: ['pending'] }; } }) });
+  const ctrl = createScopedController({ budget: { maxToolCalls: 2, maxModelCalls: 3, maxWallClockMs: 5000, maxArtifactBytes: 4096 }, scope: { runIds: ['run-1'], participantIds: ['part-1'] }, handlers: { observe_participant: () => ({ note: secret, evidenceRefs: ['ev-1'] }) } });
+  const result = await runModelDirectedLoop({ controller: ctrl, runner, runId: 'run-1', initialPrompt: 'inspect', canaries: [secret] });
+  assert.equal(result.verdict, 'BLOCKED');
+  assert.equal(calls, 1);
+  assert.equal(JSON.stringify(result).includes(secret), false);
+});
+
+test('investigation returns allowlisted provider diagnostics without raw errors', async () => {
+  const runner = createModelRunner({ adapter: createFakeLocalAdapter({ provider: 'groq', respond: () => { throw new Error('groq-http-429'); } }) });
+  const ctrl = createScopedController({ budget: { maxToolCalls: 2, maxModelCalls: 2, maxWallClockMs: 5000, maxArtifactBytes: 4096 } });
+  const result = await runModelDirectedLoop({ controller: ctrl, runner, runId: 'run-1', initialPrompt: 'inspect' });
+  assert.equal(result.verdict, 'INCONCLUSIVE');
+  assert.equal(result.diagnostic, 'groq-http-429');
 });

@@ -188,3 +188,14 @@ Orchestrator review and date:
 2. Decide the smallest incident lifecycle and evidence contract that supports the two-participant vertical slice; assign non-overlapping Phase 1 tasks to the coding agent where available.
 3. Develop the isolated product slice and independent deterministic evidence in parallel only after shared interfaces are agreed. Keep model choice and optional triage out of the critical path until an authorized provider decision is needed.
 4. Reassess remaining assignment coverage and gates after the first actual end-to-end isolated run; adjust priority without hiding incomplete requirements.
+
+
+## 10. Current critical path (15 December 2026)
+
+These entries supplement the phase gates above; they do not mark full requirements complete.
+
+1. **T5.3/T5.5 — Enforce the actual investigator boundary.** The model loop now runs in a Node-permission child with brokered access; healthy/defect aliases are randomized. Same-user isolation is insufficient. Implement restricted OS identity/storage/network, side-channel controls and real adversarial tests on the deployed investigator. Docker availability alone does not pass the gate.
+2. **T2.2/T2.6/T4.3/T4.4 — Connect product telemetry, map and media.** An opt-in owned local simulator child now supplies a two-drone position/battery/status view to authenticated participants; the coordinate panel now has an opt-in, incident-authenticated prerecorded synthetic video sample tied to selection, with decoder progress and disconnect handling. It is not a real or upstream-live drone feed. Integrate an isolated simulator video source, verify identity, network/freeze/recovery and keep unsupported observations inconclusive.
+3. **T2.3/T2.5 — Close user workflow gaps.** Draft preservation across freshness updates and offline send failures is implemented and browser-tested; client-reported receipts and explicit participant acknowledgements cover send-time recipients and reconnect; message presentation orders direct and urgent updates while retaining the authorized feed; a scoped late-join snapshot briefing is browser-tested. Prioritize identity assurance, richer relevance signals, complete timeline/history and accessible mobile actions. Retain the unresolved reviewer policy as a decision.
+4. **T3.3/T3.4/T6.1/T6.2 — Validate tester independently.** Hand-review oracle cases, complete wrong-device/unavailable-dependency and network scenarios, protect expected outcomes, run controlled healthy/defect matrix and report false alarms, unknowns and budgets.
+5. **T6.3/T6.4 — Deliver evidence.** Reconcile each requirement to actual runs, refresh the concise design PDF, reproduce the demo, verify page count/readability and record the owner-voiced video. Keep dataset training optional until its separate quality gates pass.

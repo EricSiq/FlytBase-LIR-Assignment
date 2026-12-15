@@ -6,12 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { assertSafeDataDir, loadConfig } from './config.mjs';
 import { createIncidentManager } from './incidents.mjs';
 import { createIncidentStore } from './store.mjs';
+import { createSyntheticDroneSource } from './drone-source.mjs';
+import { createSyntheticVideoSamples } from './synthetic-video.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const STATIC_UI_FILES = new Map([
   ['/', { path: join(REPO_ROOT, 'incident-web/src/index.html'), type: 'text/html; charset=utf-8' }],
   ['/src/app.mjs', { path: join(REPO_ROOT, 'incident-web/src/app.mjs'), type: 'application/javascript; charset=utf-8' }],
   ['/src/client.mjs', { path: join(REPO_ROOT, 'incident-web/src/client.mjs'), type: 'application/javascript; charset=utf-8' }],
+  ['/src/synthetic-video-player.mjs', { path: join(REPO_ROOT, 'incident-web/src/synthetic-video-player.mjs'), type: 'application/javascript; charset=utf-8' }],
   ['/src/state.mjs', { path: join(REPO_ROOT, 'incident-web/src/state.mjs'), type: 'application/javascript; charset=utf-8' }],
   ['/shared-contracts/src/validate.mjs', { path: join(REPO_ROOT, 'shared-contracts/src/validate.mjs'), type: 'application/javascript; charset=utf-8' }],
 ]);
@@ -64,7 +67,11 @@ export function createIncidentServer(rawEnv = process.env) {
   const config = loadConfig(rawEnv);
   const targetNonce = rawEnv.INCIDENT_TARGET_NONCE || randomBytes(16).toString('hex');
   const store = createIncidentStore(config.dataDir, config.testRoot);
-  const manager = createIncidentManager(store, { defectMode: rawEnv.INCIDENT_TEST_DEFECT || null });
+  let clockOffsetMs = 0;
+  const nowMs = () => Date.now() + clockOffsetMs;
+  let droneSource = null;
+  let syntheticVideos = null;
+  const manager = createIncidentManager(store, { defectMode: rawEnv.INCIDENT_TEST_DEFECT || null, nowMs, getDroneTelemetry: () => droneSource?.snapshot() ?? null });
   let ready = false;
   let boundPort = null;
 
@@ -97,7 +104,24 @@ export function createIncidentServer(rawEnv = process.env) {
       return sendJson(res, out.status, out.body);
     }
 
-    const incMatch = /^\/v1\/incidents\/([A-Za-z0-9._-]{1,80})(?:\/(join|close|stream|markers|position|history))?$/.exec(path);
+    const videoMatch = /^\/v1\/incidents\/([A-Za-z0-9._-]{1,80})\/synthetic-video\/(drone-[12])$/.exec(path);
+    if (videoMatch && req.method === 'GET') {
+      const auth = manager.getIncident(videoMatch[1], readBearerToken(req));
+      if (auth.status !== 200) return sendJson(res, auth.status, auth.body);
+      const sample = syntheticVideos?.get(videoMatch[2]);
+      if (!sample) return sendJson(res, 503, { error: 'synthetic-video-unavailable' });
+      res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': sample.length, 'cache-control': 'no-store', 'x-synthetic-drone-id': videoMatch[2], 'x-content-type-options': 'nosniff' });
+      res.end(sample);
+      return;
+    }
+
+    const receiptMatch = /^\/v1\/incidents\/([A-Za-z0-9._-]{1,80})\/messages\/([A-Za-z0-9._-]{1,80})\/(receipt|acknowledgement)$/.exec(path);
+    if (receiptMatch && req.method === 'POST') {
+      const out = manager.acknowledgeMessage(receiptMatch[1], readBearerToken(req), receiptMatch[2], receiptMatch[3]);
+      return sendJson(res, out.status, out.body);
+    }
+
+    const incMatch = /^\/v1\/incidents\/([A-Za-z0-9._-]{1,80})(?:\/(join|close|stream|markers|messages|position|history))?$/.exec(path);
     if (!incMatch) return sendJson(res, 404, { error: 'not-found' });
 
     const [, incidentId, action] = incMatch;
@@ -136,6 +160,12 @@ export function createIncidentServer(rawEnv = process.env) {
       const out = manager.addMarker(incidentId, token, body.value);
       return sendJson(res, out.status, out.body);
     }
+    if (req.method === 'POST' && action === 'messages') {
+      const body = await readJsonBody(req);
+      if (!body.ok) return sendJson(res, body.status, { error: body.error });
+      const out = manager.addMessage(incidentId, token, body.value);
+      return sendJson(res, out.status, out.body);
+    }
     if (req.method === 'POST' && action === 'close') {
       const out = manager.closeIncident(incidentId, token);
       return sendJson(res, out.status, out.body);
@@ -162,6 +192,11 @@ export function createIncidentServer(rawEnv = process.env) {
           resolve();
         });
       });
+      if (config.syntheticVideoEnabled) syntheticVideos = await createSyntheticVideoSamples();
+      if (config.syntheticDronesEnabled) {
+        droneSource = createSyntheticDroneSource({ onUpdate: (snapshot) => manager.publishDroneTelemetry(snapshot) });
+        droneSource.start();
+      }
       return { host: config.host, port: boundPort };
     } catch (err) {
       ready = false;
@@ -175,10 +210,14 @@ export function createIncidentServer(rawEnv = process.env) {
     ready = false;
     manager.closeAllStreams();
     try {
+      await droneSource?.close();
+      droneSource = null;
+      syntheticVideos = null;
       if (server.listening) {
         await new Promise((resolve, reject) => {
           server.close((err) => (err ? reject(err) : resolve()));
           server.closeIdleConnections?.();
+          server.closeAllConnections?.();
         });
       }
     } finally {
@@ -194,5 +233,6 @@ export function createIncidentServer(rawEnv = process.env) {
     close,
     isReady: () => ready,
     address: () => (boundPort === null ? null : { host: config.host, port: boundPort }),
+    advanceClockMs: (ms) => { clockOffsetMs += Number(ms) || 0; },
   };
 }

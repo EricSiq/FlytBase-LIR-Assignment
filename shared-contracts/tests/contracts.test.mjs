@@ -7,9 +7,11 @@ import {
   PROVISIONAL_THRESHOLDS_MS,
   assertIncidentScope,
   computeFreshnessState,
+  isMessageVisibleTo,
   normalizeTelemetry,
   validateFreshnessView,
   validateMarkerEvent,
+  validateMessageEvent,
 } from '../src/validate.mjs';
 
 test('product vertical-slice schemas are valid JSON and versioned', () => {
@@ -87,4 +89,26 @@ test('validateFreshnessView accepts all 5 NFR-01 states and rejects invalid stat
   }).ok, false);
   assert.equal(computeFreshnessState({ lastUpdateUtcMs: 5000, nowUtcMs: 4000 }).state, 'unknown');
   assert.equal(computeFreshnessState({ lastUpdateUtcMs: 1000, nowUtcMs: 1000 + PROVISIONAL_THRESHOLDS_MS.liveMaxAgeMs }).state, 'live');
+});
+
+test('validateMessageEvent and isMessageVisibleTo enforce text-only contract and audience isolation', () => {
+  const valid = {
+    schemaVersion: 1,
+    incidentId: 'inc-01',
+    eventId: 'msg-01',
+    actorId: 'part-1',
+    createdAtUtcMs: 1000,
+    audience: ['part-2'],
+    urgency: 'urgent',
+    body: 'Venting cylinder on east wall',
+  };
+  assert.equal(validateMessageEvent(valid).ok, true);
+  assert.equal(isMessageVisibleTo(valid, 'part-1'), true);
+  assert.equal(isMessageVisibleTo(valid, 'part-2'), true);
+  assert.equal(isMessageVisibleTo(valid, 'part-3'), false);
+  assert.equal(isMessageVisibleTo({ ...valid, audience: 'all' }, 'part-3'), true);
+  assert.equal(validateMessageEvent({ ...valid, mediaType: 'image/png' }).ok, false);
+  assert.equal(validateMessageEvent({ ...valid, urgency: 'critical' }).ok, false);
+  assert.equal(validateMessageEvent({ ...valid, body: '   ' }).ok, false);
+  assert.equal(validateMessageEvent({ ...valid, audience: [] }).ok, false);
 });

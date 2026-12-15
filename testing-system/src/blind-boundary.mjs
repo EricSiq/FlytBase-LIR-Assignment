@@ -68,19 +68,33 @@ export function blindForInvestigator(value, { canaries = [], idAliases = {} } = 
  * Runs the investigator in a separate Node child process with stripped env.
  * Marks blindEvaluationStatus BLOCKED because same-user OS processes lack filesystem/network ACL isolation.
  */
+export function getInvestigatorSpawnConfig(env = process.env) {
+  return {
+    command: process.execPath,
+    args: ['--permission', `--allow-fs-read=${WORKER_PATH}`, WORKER_PATH],
+    env: { PATH: env.PATH ?? '' },
+  };
+}
+
+/**
+ * Runs the investigator worker in a separate child process with stripped env.
+ * Because this environment lacks an OS-enforced container/UID sandbox, blindEvaluationStatus remains BLOCKED.
+ */
 export function runIsolatedInvestigatorProcess({ blindedInput, canaries = [], timeoutMs = 3000 } = {}) {
   const leakageBefore = scanForLeakage(blindedInput, canaries);
   if (leakageBefore.leaked) {
     return Promise.resolve({
       blindEvaluationStatus: 'BLOCKED',
-      reason: `canary-detected-before-spawn:${leakageBefore.matches.join(',')}`,
+      reason: 'canary-detected-before-spawn',
       workerResult: null,
     });
   }
 
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [WORKER_PATH], {
-      env: { PATH: process.env.PATH ?? '' },
+    // Node --permission restricts runtime FS/net/child-process access, but same-user execution is not an OS sandbox.
+    const cfg = getInvestigatorSpawnConfig(process.env);
+    const child = spawn(cfg.command, cfg.args, {
+      env: cfg.env,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';

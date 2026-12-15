@@ -77,3 +77,80 @@ test('runProviderSmokeTest sends identical synthetic text with mocked fetch when
   assert.equal(serialized.includes('gem-secret-123'), false);
   assert.equal(serialized.includes('groq-secret-456'), false);
 });
+
+
+test('smoke test reports sanitized provider HTTP diagnostics', async () => {
+  const report = await runProviderSmokeTest({ approvedForExternalCalls: true, envPath: null,
+    env: { GEMINI_API_KEY: 'secret-a', GROQ_API: 'secret-b' },
+    fetchImpl: async (url) => ({ ok: false, status: url.includes('googleapis') ? 404 : 401 }) });
+  assert.equal(report.results[0].status, 'INCONCLUSIVE');
+  assert.equal(report.results[0].diagnostic, 'gemini-http-404');
+  assert.equal(report.results[0].errorCategory, 'invalid-response');
+  assert.equal(report.results[1].status, 'INCONCLUSIVE');
+  assert.equal(report.results[1].diagnostic, 'groq-http-401');
+  assert.equal(report.results[1].errorCategory, 'auth-or-rate-limit');
+  assert.equal(typeof report.results[1].suggestedNextAction, 'string');
+  assert.equal(JSON.stringify(report).includes('secret-'), false);
+});
+
+test('smoke test classifies Groq 400 and Gemini network failure safely without leaking raw messages', async () => {
+  const report = await runProviderSmokeTest({
+    approvedForExternalCalls: true,
+    envPath: null,
+    env: { GEMINI_API_KEY: 'secret-a', GROQ_API: 'secret-b' },
+    fetchImpl: async (url) => {
+      if (url.includes('googleapis')) throw new TypeError('RAW_NET_SECRET_DETAIL');
+      return {
+        ok: false,
+        status: 400,
+        json: async () => ({ error: { code: 'model_not_found', param: 'model', message: 'RAW_GROQ_SECRET_BODY' } }),
+      };
+    },
+  });
+  assert.equal(report.results[0].status, 'INCONCLUSIVE');
+  assert.equal(report.results[0].requestCount, 1);
+  assert.equal(report.results[0].diagnostic, 'gemini-network-error');
+  assert.equal(report.results[0].errorCategory, 'network-failure');
+  assert.equal(report.results[1].status, 'INCONCLUSIVE');
+  assert.equal(report.results[1].requestCount, 1);
+  assert.equal(report.results[1].diagnostic, 'groq-http-400:model-access');
+  assert.equal(report.results[1].errorCategory, 'model-access');
+  const serialized = JSON.stringify(report);
+  assert.equal(serialized.includes('RAW_NET_SECRET_DETAIL'), false);
+  assert.equal(serialized.includes('RAW_GROQ_SECRET_BODY'), false);
+});
+
+test('smoke test makes at most 1 HTTP request per provider on Gemini timeout and scrubs secrets in 400 fields', async () => {
+  let geminiCalls = 0;
+  let groqCalls = 0;
+  const report = await runProviderSmokeTest({
+    approvedForExternalCalls: true,
+    envPath: null,
+    timeoutMs: 25,
+    env: { GEMINI_API_KEY: 'gem-key-secret', GROQ_API: 'groq-key-secret' },
+    fetchImpl: async (url, init) => {
+      if (url.includes('googleapis')) {
+        geminiCalls += 1;
+        return new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+      }
+      groqCalls += 1;
+      return {
+        ok: false,
+        status: 400,
+        json: async () => ({ error: { code: 'groq-key-secret', param: 'groq-key-secret', message: 'groq-key-secret' } }),
+      };
+    },
+  });
+  assert.equal(geminiCalls, 1);
+  assert.equal(groqCalls, 1);
+  assert.equal(report.results[0].requestCount, 1);
+  assert.equal(report.results[0].status, 'INCONCLUSIVE');
+  assert.equal(report.results[0].errorCategory, 'provider-timeout');
+  assert.equal(report.results[1].requestCount, 1);
+  assert.equal(report.results[1].diagnostic, 'groq-http-400');
+  assert.equal(report.results[1].errorCategory, 'http-400-unclassified');
+  assert.equal(JSON.stringify(report).includes('groq-key-secret'), false);
+  assert.equal(JSON.stringify(report).includes('gem-key-secret'), false);
+});

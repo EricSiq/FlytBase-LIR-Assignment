@@ -31,6 +31,9 @@ const POLICY_RE = /^.{1,40}$/;
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const TELEMETRY_KNOWN = new Set(['schemaVersion', 'deviceId', 'sourceTimestampUtcMs', 'sequence', 'position', 'extensions']);
 const MARKER_KEYS = new Set(['schemaVersion', 'incidentId', 'eventId', 'actorId', 'createdAtUtcMs', 'audience', 'label', 'geometry', 'uncertainty']);
+export const MESSAGE_URGENCY = Object.freeze(['normal', 'urgent']);
+const MESSAGE_URGENCY_SET = new Set(MESSAGE_URGENCY);
+const MESSAGE_KEYS = new Set(['schemaVersion', 'incidentId', 'eventId', 'actorId', 'createdAtUtcMs', 'audience', 'urgency', 'body', 'uncertainty']);
 const FRESHNESS_KEYS = new Set(['schemaVersion', 'deviceId', 'state', 'policyVersion', 'observedAtUtcMs', 'lastUpdateUtcMs', 'uncertainty']);
 const FRESHNESS_SET = new Set(FRESHNESS_STATES);
 
@@ -160,6 +163,44 @@ export function assertIncidentScope(record, expectedIncidentId) {
 }
 
 /**
+ * Validates a text-only incident message event (T2.3 / FR-4.1, FR-4.2).
+ */
+export function validateMessageEvent(raw) {
+  if (!isPlainObject(raw)) return { ok: false, error: 'message-not-object' };
+  if (!hasOnlyKeys(raw, MESSAGE_KEYS)) return { ok: false, error: 'unexpected-message-property' };
+  if (raw.schemaVersion !== CONTRACT_VERSION) return { ok: false, error: 'unsupported-schema-version' };
+  if (typeof raw.incidentId !== 'string' || !ID_RE.test(raw.incidentId)) return { ok: false, error: 'invalid-incident-id' };
+  if (typeof raw.eventId !== 'string' || !ID_RE.test(raw.eventId)) return { ok: false, error: 'invalid-event-id' };
+  if (typeof raw.actorId !== 'string' || !ID_RE.test(raw.actorId)) return { ok: false, error: 'invalid-actor-id' };
+  if (!isUtcMs(raw.createdAtUtcMs)) return { ok: false, error: 'invalid-created-at' };
+  const validAudience = raw.audience === 'all'
+    || (Array.isArray(raw.audience) && raw.audience.length > 0 && raw.audience.length <= 50
+      && raw.audience.every((id) => typeof id === 'string' && ID_RE.test(id)));
+  if (!validAudience) return { ok: false, error: 'invalid-audience' };
+  if (!MESSAGE_URGENCY_SET.has(raw.urgency)) return { ok: false, error: 'invalid-urgency' };
+  if (typeof raw.body !== 'string' || raw.body.trim().length < 1 || raw.body.length > 1000) {
+    return { ok: false, error: 'invalid-message-body' };
+  }
+  if (raw.uncertainty !== undefined && raw.uncertainty !== null
+    && (typeof raw.uncertainty !== 'string' || raw.uncertainty.length > 200)) {
+    return { ok: false, error: 'invalid-uncertainty' };
+  }
+  return { ok: true, value: raw };
+}
+
+/**
+ * Enforces server-side audience visibility for a message within its incident.
+ */
+export function isMessageVisibleTo(msg, participantId) {
+  if (!isPlainObject(msg) || typeof participantId !== 'string' || !ID_RE.test(participantId)) return false;
+  if (msg.audience === 'all') return true;
+  if (Array.isArray(msg.audience)) {
+    return msg.actorId === participantId || msg.audience.includes(participantId);
+  }
+  return false;
+}
+
+/**
  * Validates a five-state freshness view record (NFR-01).
  */
 export function validateFreshnessView(raw) {
@@ -181,3 +222,17 @@ export function validateFreshnessView(raw) {
   }
   return { ok: true, value: raw };
 }
+
+/**
+ * Provisional map coordinate contract for T4.3.
+ * Tolerance is provisional and unapproved pending owner review.
+ */
+export const MAP_CONTRACT_V1 = Object.freeze({
+  schemaVersion: CONTRACT_VERSION,
+  coordinateSystem: 'WGS84',
+  units: 'decimal-degrees',
+  sourcePrecisionDecimals: 4,
+  provisionalToleranceDeg: 0.0005,
+  toleranceApproved: false,
+  policyVersion: 'provisional-map-v1',
+});

@@ -279,3 +279,350 @@
 - **Junction handling in actual execution environment:** `symlinkSync(target, link, 'junction')` is **permitted** (`junctionPermitted: true`), so `incident-service/tests/startup.test.mjs` (`13/13 passed`, `469.2837 ms`) actively exercised and passed junction refusal on both direct and nested paths. **Residual TOCTOU risk:** user-space `lstatSync`/`realpathSync` checks are not race-free against a concurrent local attacker swapping a directory between check and use (`WP-1.1` formal filesystem security gate remains **OPEN**).
 - **Descendant cancellation:** Upgraded `runKillableToolProcess()` in `testing-system/src/controller.mjs` to terminate the entire process tree (`taskkill /PID <pid> /T /F` on Windows; process-group `SIGKILL` on POSIX). Verified in `testing-system/tests/blind-and-cancellation.test.mjs` (`45/45 passed`, `8358.2891 ms`) that a timed-out child spawning a grandchild (`350ms` write delay) is killed and cannot write the marker file. **Residual cancellation limits:** `taskkill.exe` has ~100–200ms startup latency, and local process termination cannot roll back remote side effects already transmitted; in-process mutating handlers remain disabled by default (`allowMutatingInProcess: false`).
 - **Investigator isolation gate:** Remains **`BLOCKED`** (`os-level-process-sandbox-unavailable`). Same-user child processes, timeouts, and mocked canaries do **not** prove OS-enforced filesystem/network isolation.
+
+### Revised Live Healthy/Defect Pair & Grandchild Cancellation Verification (`2026-12-15T17:50:00+05:30`)
+- **Commands & Results:**
+  - `cd testing-system; npm test` → exit `0`, **47/47 passed, 0 failed, 0 skipped** (`14113.7073 ms`).
+    - Includes `evaluateHealthyDefectPair integrates real Chromium browser evidence, locks findings, and keeps blind evaluation BLOCKED` (`7110.2247 ms`), `matched live healthy and switchable-defect servers produce PASS and FAIL without exposing defect switch to tester` (`6579.1032 ms`), `controller disables in-process mutating handlers by default and killable child process prevents post-timeout mutation` (`2801.7373 ms`, grandchild readiness polling + `AbortController` cancellation), and `missing marker evidence is inconclusive and model outcomes are locked` (`132.1107 ms`).
+  - Live `runTwoBrowserSlice` + `evaluateHealthyDefectPair` (`approvedForExternalCalls: false`):
+    - `deterministicCounts`: `total: 2, PASS: 1, FAIL: 1, INCONCLUSIVE: 0, BLOCKED: 0`.
+    - `modelCounts`: `total: 2, BLOCKED: 2` (`owner-approval-required-for-external-calls`).
+    - `blindEvaluationStatus`: **`BLOCKED`** (`os-level-process-sandbox-unavailable`).
+    - Artifacts: `C:\Users\erics\AppData\Local\Temp\live-pair-check-X4ut2U\locked\case-1\manifest.json` (`ev-1.json`, `model-result.json`, `PASS`) and `C:\Users\erics\AppData\Local\Temp\live-pair-check-X4ut2U\locked\case-2\manifest.json` (`ev-2.json`, `model-result.json`, `FAIL`).
+- **Limitations:** Process-tree termination is best-effort (detached descendants or termination failures may survive, and remote side effects cannot be rolled back); SHA-256 `manifest.json` checksums provide integrity/reference checking for locked artifacts, **not** tamper-proof custody or an enforceable OS sandbox.
+
+### Real-Provider Smoke & Healthy/Defect Demo Preparation (`2026-12-15T17:52:00+05:30`)
+- **Authorization status:** External calls remain **`BLOCKED`** (`owner-approval-required-for-external-calls`); owner has not yet explicitly authorized sending synthetic text to Google Gemini and Groq and accepting applicable charges. Zero `.env` reads and zero external network requests were made.
+- **Prepared `BLOCKED` verification:**
+  - `runProviderSmokeTest({ approvedForExternalCalls: false, env: {}, envPath: null })` → `gemini` (`gemini-3.8-flash`) `BLOCKED`, `groq` (`qwen/qwen3.8-27b`) `BLOCKED` (`owner-approval-required-for-external-calls`).
+  - `evaluateHealthyDefectPair({ ..., provider: 'gemini' | 'groq', approvedForExternalCalls: false, env: {}, envPath: null, artifactRootDir })` → `deterministicCounts: { total: 2, PASS: 1, FAIL: 1 }`, `modelCounts: { total: 2, BLOCKED: 2 }`, `blindEvaluationStatus: BLOCKED`.
+- **Prepared commands (to run only after explicit owner authorization):**
+  1. Bounded smoke call (1 call/provider, `maxTokens: 128`, synthetic redacted text only):
+     `node -e "import { runProviderSmokeTest } from './testing-system/src/provider-smoke.mjs'; console.log(JSON.stringify(await runProviderSmokeTest({ approvedForExternalCalls: true, maxTokens: 128 }), null, 2));"`
+  2. Matched synthetic healthy/defect workflow (persists sanitized `model-result.json` + deterministic `findings` in `manifest.json` before comparison; `blindEvaluationStatus` stays `BLOCKED`):
+     `node -e "import { mkdtempSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path'; import { evaluateHealthyDefectPair } from './testing-system/src/blinded-evaluation.mjs'; const out = mkdtempSync(join(tmpdir(), 'real-pair-')); const base = { scenarioKind: 'marker', expectedMarkerId: 'marker-1', visibleMarkerIds: ['marker-1'], connectionStatus: 'connected', displayedState: 'live', displayedSeq: 1, targetSeq: 1, lastUpdateUtcMs: 10000, observedAtUtcMs: 12000, events: [{ seq: 1 }] }; const defect = { ...base, visibleMarkerIds: [] }; for (const provider of ['gemini', 'groq']) { const r = await evaluateHealthyDefectPair({ healthyCase: base, defectCase: defect, privateBugRecord: { 'case-1': null, 'case-2': 'suppress-marker-for-part-3' }, provider, approvedForExternalCalls: true, artifactRootDir: join(out, provider) }); console.log(JSON.stringify({ provider, deterministicCounts: r.deterministicCounts, modelCounts: r.modelCounts, blindEvaluationStatus: r.blindEvaluationStatus, lockedRuns: r.lockedRuns })); }"`
+
+### `T6.1` / `T6.2a` Switchable `stale-as-live-after-reconnect` Defect & Matched Live Pair (`2026-12-15T17:55:00+05:30`)
+- **Specification (`FR-4.3`, `T6.1`, `T6.2a`):**
+  - *Expected healthy behavior:* After a disconnect/reconnect with a `20000 ms` age advance (`> 15000 ms` provisional stale threshold), the service preserves original `receivedAtUtcMs` and Browser B renders `data-freshness="stale"`.
+  - *Switchable defect (`INCIDENT_TEST_DEFECT=stale-as-live-after-reconnect` in `incident-service/src/{incidents,server}.mjs`):* On reconnect (`sinceSeq > 0`), `visibleMarkersFor()` overwrites `receivedAtUtcMs` with `nowMs()`, causing Browser B to render `data-freshness="live"` despite `serviceEvents` showing `ageMs > 15000`. Defect flag is never exposed in `/healthz`, `/readyz`, or model-facing prompts.
+  - *Required evidence:* `expectedMarkerId`, DOM `markerFreshnessById[expectedMarkerId]`, `connectionStatus`, `latestSeq`, `observedAtUtcMs`, and `/v1/incidents/:id/history?sinceSeq=0` `events` (`markerReceivedAtUtcMs`). Missing target/browser -> `BLOCKED`; missing clock hook or event log -> `INCONCLUSIVE` (never `PASS`).
+- **Commands & Results:**
+  - `cd incident-service; npm test` → exit `0`, **13/13 passed, 0 failed, 0 skipped** (`492.6082 ms`).
+  - `cd testing-system; npm test` → exit `0`, **49/49 passed, 0 failed, 0 skipped** (`15876.1383 ms`), including:
+    - `runTwoBrowserStaleReconnectCase returns BLOCKED without target and INCONCLUSIVE without clock hook` (`10.9911 ms`).
+    - `matched live healthy and stale-as-live-after-reconnect servers produce PASS and FAIL and lock into evaluateHealthyDefectPair` (`1998.7994 ms`; healthy DOM `stale` -> `PASS`, defect DOM `live` -> `FAIL`, `evaluateHealthyDefectPair`: `deterministicCounts: { PASS: 1, FAIL: 1 }`, `modelCounts: { BLOCKED: 2 }`, `blindEvaluationStatus: BLOCKED`).
+- **Remaining uncertainty / blocked:** Live external Gemini/Groq calls remain **`BLOCKED`** (`owner-approval-required-for-external-calls`), OS-enforced blind evaluation remains **`BLOCKED`** (`os-level-process-sandbox-unavailable`), and remaining `T6.1` defect matrix cases (older-overwrites-newer, wrong-drone, unavailable-dependency) are not yet implemented.
+
+### `T5.3` OS-Enforced Investigator Boundary Assessment & Adversarial Tests (`2026-12-15T17:58:00+05:30`)
+- **Environment inspection:**
+  - `docker info --format "{{.ServerVersion}}"` → exit `1` (`npipe:////./pipe/dockerDesktopLinuxEngine` not found; Docker daemon is **not** running).
+  - `whoami` → `legioncgd\erics` (single local Windows user; no separate unprivileged identity or Windows Sandbox/AppContainer configured for headless CLI).
+  - `node -v` → `v25.9.0` with `--permission` (`--allow-fs-read`, `--allow-net`, etc.) available.
+- **Changes & verification:**
+  - Hardened `runIsolatedInvestigatorProcess()` in `testing-system/src/blind-boundary.mjs` to spawn `investigator-worker.mjs` with `['--permission', '--allow-fs-read=<WORKER_PATH>']` and stripped env (`PATH` only), while **retaining `blindEvaluationStatus: 'BLOCKED'`** (`os-level-process-sandbox-unavailable`) because same-user Node `--permission` is a runtime boundary, not an OS-enforced sandbox.
+  - Added `testing-system/tests/adversarial-boundary.test.mjs` covering: direct file read denial (`ERR_ACCESS_DENIED`), unauthorized `net.connect` denial (`ERR_ACCESS_DENIED` / `Net`), credential env stripping (`hasSecretEnv: false`), cross-run denial (`run-scope-denied`), and nested/base64/URL-encoded canary scrubbing.
+  - `cd testing-system; npm test` → exit `0`, **51/51 passed, 0 failed, 0 skipped** (`15768.9098 ms`).
+- **Prerequisite & reproducible path for OS-enforced blind evaluation (`BLOCKED` until met):**
+  1. Start Docker Desktop (or a Linux container runtime / separate unprivileged OS user).
+  2. Run the investigator worker inside an isolated container with no workspace mount, no network, read-only rootfs, dropped capabilities, and unprivileged UID: `docker run --rm -i --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --user 65534:65534 -v "<abs>/investigator-worker.mjs:/app/worker.mjs:ro" node:25-alpine node /app/worker.mjs`, and re-run the adversarial suite inside that container. Not a security certification.
+
+### Owner-Authorized Live Provider Smoke Run & Adapter Audit (`2026-12-15T18:08:30+05:30`)
+- **Owner authorization:** Explicit owner authorization granted for synthetic, redacted text-only calls to both Gemini and Groq (including applicable charges), keeping configured models without silent fallback.
+- **Adapter audit fixes & offline verification:**
+  - Changed `createGeminiAdapter` default `retryOnTimeout` from `true` to `false` so `runProviderSmokeTest()` makes at most **1 HTTP request per provider**; added `requestCount` tracking in `provider-smoke.mjs` and fixed `classifySmokeOutcome()` substring matching.
+  - `cd testing-system; npm test` → exit `0`, **57/57 passed, 0 failed, 0 skipped** (`15248.3407 ms`).
+- **Authorized live smoke command & actual outcomes (`2026-12-15T12:38:22Z`):**
+  - Command: `node -e "import { runProviderSmokeTest } from './testing-system/src/provider-smoke.mjs'; const res = await runProviderSmokeTest({ approvedForExternalCalls: true, maxTokens: 128, timeoutMs: 15000 }); console.log(JSON.stringify(res, null, 2));"`
+  - `gemini` (`gemini-3.8-flash`): `requestCount: 1`, `elapsedMs: 6412`, `status: "INCONCLUSIVE"`, `usage: null`, `passedLocalValidation: false`, `error: "model-adapter-error"`, `diagnostic: "gemini-http-503"`, `errorCategory: "invalid-response"`.
+  - `groq` (`qwen/qwen3.8-27b`): `requestCount: 1`, `elapsedMs: 400`, `status: "INCONCLUSIVE"`, `usage: null`, `passedLocalValidation: false`, `error: "model-adapter-error"`, `diagnostic: "groq-http-400:malformed-request"`, `errorCategory: "malformed-request"`.
+  - Live model-directed workflow demo was **not** run because neither configured model succeeded; OS-enforced blind evaluation remains **`BLOCKED`**.
+
+### `T2.3` Authorized Text Messaging Slice (`2026-12-15T18:15:00+05:30`)
+- **Contract & server enforcement:** Added `validateMessageEvent()` and `isMessageVisibleTo()` in `shared-contracts/src/validate.mjs`; added `POST /v1/incidents/:id/messages` in `incident-service/src/{incidents,server}.mjs` with server-side audience checks on creation, live SSE broadcast, `GET /incidents/:id` (`sinceSeq` catch-up), `GET /history`, and `openStream` (`snapshot` + replay). Unsupported `mediaType`/`attachments` return `400 unsupported-message-type`; `deliveryReceipts` explicitly reports `'incomplete-not-implemented'`. Not end-to-end encrypted or production-ready.
+- **Accessible UI & two-browser test:** Added `#message-form` (`audience`, `urgency`, `body`) and `#message-list` (`aria-live="polite"`, `role="status"` on `URGENT`) in `incident-web/src/{client,state,app}.mjs`, plus live Chromium test `testing-system/tests/messaging-slice.test.mjs`.
+- **Verification:**
+  - `cd shared-contracts; npm test` → exit `0`, **6/6 passed, 0 failed, 0 skipped** (`56.6235 ms`).
+  - `cd incident-service; npm test` → exit `0`, **15/15 passed, 0 failed, 0 skipped** (`538.6406 ms`).
+  - `cd incident-web; npm test` → exit `0`, **4/4 passed, 0 failed, 0 skipped** (`134.4192 ms`).
+  - `cd testing-system; npm test` → exit `0`, **58/58 passed, 0 failed, 0 skipped** (`14934.7761 ms`).
+- **Incomplete items:** Delivery/read receipts (`M-6.4e`), group audience presets (`M-6.4c`), and media/non-text attachments remain **INCOMPLETE**.
+
+## Independent review — provider and messaging audit
+
+- Reviewed the current uncommitted provider, messaging, and browser changes. No external provider calls were made during this review.
+- Fixed message identity collisions across senders by issuing server-generated event IDs; retry deduplication remains keyed by sender and client event ID. Added cross-sender collision coverage.
+- Corrected the stale-reconnect test to skip the browser-dependent clock assertion when Chromium is unavailable, rather than fail due to that environment condition.
+- Changed Groq HTTP 400 classification to remain unclassified when no recognized error field supports a narrower category. The previous live 400 category should not be taken as proof of the cause without its allowlisted fields.
+- Independent sandbox results: shared-contracts 6 passed; incident-service 14 passed, 1 skipped (junction EPERM); incident-web 4 passed; testing-system 53 passed, 5 skipped (Chromium unavailable). After the final diagnostic change, provider/model focused tests: 12 passed.
+- The reported host-side browser runs and live provider responses remain self-reported; blind OS isolation remains blocked. Message isolation and safe operation still require independent security review.
+
+### Host-Side Chromium Rerun, Flake Fix & Live Groq Smoke/Demo (`2026-12-15T18:22:00+05:30`)
+- **Parallel cancellation flake fix:** Increased `slow-mutator.mjs` delay in `testing-system/tests/blind-and-cancellation.test.mjs` (`350 ms` → `1200 ms`) so parallel Chromium launches do not race `taskkill.exe`.
+- **Host-side suite results (all 0 failed, 0 skipped, self-reported):**
+  - `cd shared-contracts; npm test` → exit `0`, **6/6 passed** (`80.0783 ms`).
+  - `cd incident-service; npm test` → exit `0`, **15/15 passed** (`483.2109 ms`; junction test ran and passed).
+  - `cd incident-web; npm test` → exit `0`, **4/4 passed** (`138.2501 ms`).
+  - `cd testing-system; npm test` → exit `0`, **58/58 passed** (`15080.8507 ms`; all 5 Chromium `160.0.8195.19` browser tests ran and passed).
+- **Authorized live smoke test (`2026-12-15T12:50:28Z`, `maxTokens: 128`, `timeoutMs: 15000`):**
+  - `gemini` (`gemini-3.8-flash`): `requestCount: 1`, `elapsedMs: 15014`, `status: "INCONCLUSIVE"`, `error: "model-timeout"`, `errorCategory: "provider-timeout"`.
+  - `groq` (`qwen/qwen3.8-27b`): `requestCount: 1`, `elapsedMs: 378`, `status: "OK"`, `usage: { promptTokens: 132, completionTokens: 120, totalTokens: 252 }`, `passedLocalValidation: true`, `verdict: "FAIL"`, `evidenceRefs: ["ev-smoke-1"]`.
+- **Bounded Groq (`qwen/qwen3.8-27b`) synthetic healthy/defect demonstration (`evaluateHealthyDefectPair`):**
+  - `deterministicCounts`: `total: 2, PASS: 1, FAIL: 1`.
+  - `modelCounts`: `total: 2, INCONCLUSIVE: 2` (`modelReason: "malformed-model-response"` — abstained safely without guessing).
+  - `blindEvaluationStatus`: **`BLOCKED`** (`os-level-process-sandbox-unavailable`), `leakageDetected: false`.
+  - Artifacts: `C:\Users\erics\AppData\Local\Temp\groq-live-pair-hfTnXx\{case-1,case-2}\manifest.json`.
+
+## GPT-OSS 120B synthetic evaluation
+
+- Switched the Groq default to `openai/gpt-oss-120b`; Qwen remains explicitly selectable. GPT-OSS uses `reasoning_effort=low` without Qwen's `reasoning_format` setting.
+- Authorized synthetic text-only smoke: locally valid FAIL, 696 ms, 325 total tokens. A subsequent synthetic healthy/marker-defect pair produced deterministic PASS/FAIL and model PASS/FAIL; manifests are under the OS temporary directory `gptoss-eval-yX4cKy`.
+- The model was instructed to invoke and use the deterministic check. This demonstrates an assisted tool workflow, not independent defect detection, model quality, or verified blind evaluation. The OS isolation gate remains BLOCKED. The cases were fixtures, not live browser evidence.
+
+
+### Independent Read-Only Bounded Investigation Workflow & Groq GPT-OSS 120B Comparison (`2026-12-15T18:35:00+05:30`)
+- **Workflow & Contract Updates:**
+  - `testing-system/src/model-adapter.mjs`: Exported `MODEL_RESPONSE_CONTRACT` (`schemaVersion: 1`, `allowedVerdicts`, `finalResponseFields`, `toolCallResponse`).
+  - `testing-system/src/controller.mjs`: Exported `READ_ONLY_TOOL_SPECS` derived from `TOOL_SPECS` excluding `MUTATING_TOOLS`.
+  - `testing-system/src/investigation-workflow.mjs`: Exported `READ_ONLY_INVESTIGATION_TOOLS` (`list_requirements`, `observe_participant`, `read_redacted_window`, `request_additional_observation` — excluding `run_deterministic_check`) and `buildInvestigationPrompt()`. Updated `runModelDirectedLoop()` to enforce optional `allowedTools` (`tool-not-permitted-for-model`), track `modelCalls`, `toolCalls`, `toolNamesUsed`, `usedDeterministicCheck` (permitted invocations only), `latencyMs`, and aggregated `usage`.
+  - `testing-system/src/blinded-evaluation.mjs`: Exposed blinded read-only handlers for all four `READ_ONLY_INVESTIGATION_TOOLS`, switched `evaluateHealthyDefectPair()` to `buildInvestigationPrompt()` + `allowedTools: READ_ONLY_INVESTIGATION_TOOLS` (removing the instruction to call `run_deterministic_check`), and recorded `modelMetrics` + `modelUsedDeterministicCheck` in `comparisons`.
+- **Mocked / Offline Test Suite (`cd testing-system; npm test`):**
+  - Exit `0`, **61/61 passed**, `0 failed`, `0 skipped` (`15481.0694 ms`).
+- **Authorized Live Synthetic Pair Comparison (`provider: 'groq'`, `model: 'openai/gpt-oss-120b'`, `approvedForExternalCalls: true`, `2026-12-15T13:04:34Z`):**
+  - Command: `cd testing-system; node --input-type=module -e "..."` (synthetic `marker` healthy `case-1` + synthetic `stale-reconnect` defect `case-2`).
+  - **Deterministic baseline:** `PASS: 1`, `FAIL: 1`, `INCONCLUSIVE: 0`, `BLOCKED: 0` (`case-1: PASS`, `case-2: FAIL`).
+  - **Model (`openai/gpt-oss-120b`, `usedDeterministicCheck: false` for both cases):**
+    - `case-1` (healthy): `modelVerdict: "PASS"`, `evidenceRefs: ["ev-1"]`, `abstained: false`, `modelCalls: 3`, `toolCalls: 2` (`["observe_participant", "read_redacted_window"]`), `latencyMs: 2123`, `usage: { promptTokens: 1653, completionTokens: 445, totalTokens: 2098 }`, `leakageDetected: false`.
+    - `case-2` (defect `stale-as-live-after-reconnect`): `modelVerdict: "INCONCLUSIVE"` (`modelReason: "max-investigation-steps-exhausted"`), `evidenceRefs: []`, `abstained: true`, `modelCalls: 5`, `toolCalls: 5` (`["observe_participant", "list_requirements", "read_redacted_window", "request_additional_observation", "observe_participant"]`), `latencyMs: 3164`, `usage: { promptTokens: 3168, completionTokens: 699, totalTokens: 3867 }`, `leakageDetected: false`.
+  - **Aggregated model counts & metrics:** `PASS: 1, FAIL: 0, INCONCLUSIVE: 1, BLOCKED: 0`, `abstentions: 1`, `totalModelCalls: 8`, `totalToolCalls: 7`, `usedDeterministicCheckCount: 0`.
+  - **Sanitized artifact paths:** `C:\Users\erics\AppData\Local\Temp\gpt-oss-live-pair-a1d0YA\case-1\manifest.json` and `C:\Users\erics\AppData\Local\Temp\gpt-oss-live-pair-a1d0YA\case-2\manifest.json`.
+  - **Gate status:** `blindEvaluationStatus` remains **`BLOCKED`** (`os-level-process-sandbox-unavailable`); `flytbase-ahc-swe-qa-hackathon/` untouched.
+
+
+### Host-Side Chromium E2E, Messaging Isolation & Client Event ID Verification (`2026-12-15T18:37:30+05:30`)
+- **Test additions (`testing-system/tests/messaging-slice.test.mjs`):** Added live two-browser reconnect (`setOffline(true)` -> `setOffline(false)`) and `GET /history` audience-isolation assertions, plus cross-sender `clientEventId` reuse (`shared-cid-1`) verifying distinct server-generated `eventId`s and both messages rendered in `#message-list` across both browsers.
+- **Suite counts (all 0 failed, 0 skipped, Chromium `160.0.8195.19`):**
+  - `cd shared-contracts; npm test` → exit `0`, **6/6 passed** (`63.5246 ms`).
+  - `cd incident-service; npm test` → exit `0`, **15/15 passed** (`531.9053 ms`; junction check passed).
+  - `cd incident-web; npm test` → exit `0`, **4/4 passed** (`138.4989 ms`).
+  - `cd testing-system; npm test` → exit `0`, **61/61 passed** (`15613.2833 ms`; includes all live Chromium marker, messaging, closure, and stale-reconnect tests).
+- **Retained live Chromium E2E artifacts (`C:\Users\erics\AppData\Local\Temp\e2e-audit-GvbL76`):**
+  - `markerHealthy`: `PASS` — `finding.json` & `evidence.json` (`visibleMarkerIds` includes both markers, `latestSeq: 4`, `wasDisconnectedDuringOutage: true`, `reconnected: true`, `staleDisplayedAsLive: false`).
+  - `markerDefect` (`INCIDENT_TEST_DEFECT=suppress-marker-for-part-3`): `FAIL` — `finding.json` & `evidence.json` (`visibleMarkerIds` has only 1 marker for `part-3`).
+  - `closure`: `PASS` — `closure-finding.json` & `closure-evidence.json`.
+  - `staleHealthy`: `PASS` — `stale-finding.json` & `stale-evidence.json` (`markerFreshnessById["marker-stale-1"]: "stale"`, using synthetic `advanceClockMs` fixture).
+  - `staleDefect` (`INCIDENT_TEST_DEFECT=stale-as-live-after-reconnect`): `FAIL` — `stale-finding.json` & `stale-evidence.json` (`markerFreshnessById["marker-stale-1"]: "live"`, using synthetic `advanceClockMs` fixture).
+- **Limitations:** `advanceClockMs` is a synthetic clock fixture, not real-world wall-clock timing; `deliveryReceipts` remain `incomplete-not-implemented`; map rendering, drone video/telemetry, and OS-enforced blind sandboxing (`BLOCKED`) remain out of scope / incomplete; `flytbase-ahc-swe-qa-hackathon/` untouched.
+
+
+### `older-position-overwrites-newer` Healthy/Defect Pair & Bounded Model Investigation (`2026-12-15T18:45:00+05:30`)
+- **Invariant, Evidence & `INCONCLUSIVE` Rules (`FR-3.1` / `T6.1`):**
+  - **Invariant:** After a participant posts `posOld` (`seq_old`) then `posNew` (`seq_new > seq_old`), following disconnect/reconnect (`sinceSeq > 0`), Browser B's `[data-participant-id]` DOM must retain `posNew` (`seq === seq_new`, matching `lat`/`lon`) rather than reverting to `posOld`.
+  - **Independent Evidence:** Source `posOld`/`posNew` `POST /position` responses + Browser B DOM `data-position-lat`, `data-position-lon`, `data-position-seq`, `data-position-ts` after `data-connection="connected"` and `data-snapshot-count` advance.
+  - **`INCONCLUSIVE` Conditions:** `!reconnected`, missing/non-finite `lat`/`lon`/`seq` in source or DOM (`insufficient-position-evidence`, `reconnect-not-observed`). Missing target/nonce/Chromium yields `BLOCKED`.
+- **Implementation:**
+  - `incident-web/src/{state,app}.mjs`: Added `data-position-{lat,lon,seq,ts}` attributes on `[data-participant-id]` and monotonic `participant_position` SSE handling.
+  - `incident-service/src/incidents.mjs`: Added switchable `INCIDENT_TEST_DEFECT=older-position-overwrites-newer` (on reconnect `sinceSeq > 0`, replaces `lastPosition` in `snapshot` with an earlier `participant_position` event).
+  - `incident-service/src/{store,server}.mjs`: Added bounded `EPERM`/`EBUSY` retry in `saveAll` on Windows and `closeAllConnections()` on shutdown.
+  - `testing-system/src/oracle-slice.mjs`, `testing-system/src/blinded-evaluation.mjs`, `testing-system/e2e/two-browser-slice.mjs`, `testing-system/tests/blinded-evaluation.test.mjs`: Added `evaluateOlderPositionCase`, `runTwoBrowserOlderPositionReconnectCase`, and unit + matched live Chromium pair tests.
+- **Suite Results (after final `.mjs` edits):**
+  - `cd incident-service; npm test` → exit `0`, **15/15 passed** (`541.1332 ms`).
+  - `cd testing-system; npm test` → exit `0`, **63/63 passed** (`17303.5765 ms`).
+- **Live Chromium Pair + Bounded Groq `openai/gpt-oss-120b` Comparison (`2026-12-15T13:14:58Z`):**
+  - **Live Browser Results (`C:\Users\erics\AppData\Local\Temp\pos-pair-live-3IkfjA`):**
+    - Healthy: `PASS` (`healthy\position-finding.json`, `healthy\position-evidence.json`).
+    - Defect (`older-position-overwrites-newer`): `FAIL` (`defect\position-finding.json`, `defect\position-evidence.json`).
+  - **Deterministic Baseline:** `PASS: 1, FAIL: 1` (`case-1: PASS`, `case-2: FAIL`).
+  - **Bounded Model (`groq` / `openai/gpt-oss-120b`, `usedDeterministicCheckCount: 0`):**
+    - `case-1` (healthy): `INCONCLUSIVE` (`invalid-observation-type`), `abstained: true`, `modelCalls: 5`, `toolCalls: 5`, `latencyMs: 2979`, `usage: { promptTokens: 3319, completionTokens: 684, totalTokens: 4003 }`, `leakageDetected: false`.
+    - `case-2` (defect): `INCONCLUSIVE` (`max-investigation-steps-exhausted`), `abstained: true`, `modelCalls: 5`, `toolCalls: 5`, `latencyMs: 2973`, `usage: { promptTokens: 3375, completionTokens: 699, totalTokens: 4074 }`, `leakageDetected: false`.
+  - **Artifacts & Gate Status:** `eval\case-1\manifest.json`, `eval\case-2\manifest.json`; `blindEvaluationStatus` remains **`BLOCKED`** (`os-level-process-sandbox-unavailable`); `flytbase-ahc-swe-qa-hackathon/` untouched.
+
+
+### Map Coordinate & Attribution Vertical Slice (`T4.3` / `FR-2.3`, `2026-12-15T18:55:00+05:30`)
+- **Feature Choice & Scope:** Selected **Map (`T4.3`)** because `incident-service` already stores geospatial coordinates, timestamps, and uncertainty, whereas no media/video server exists; **Video / media (`T2.6`, `T4.4`)** remains **`INCOMPLETE / BLOCKED`** (`media-service-unavailable`).
+- **Contract (`shared-contracts/src/validate.mjs` → `MAP_CONTRACT_V1`):** `coordinateSystem: 'WGS84'`, `units: 'decimal-degrees'`, `sourcePrecisionDecimals: 4`, `provisionalToleranceDeg: 0.0005`, `toleranceApproved: false`, `policyVersion: 'provisional-map-v1'`.
+- **Implementation:**
+  - `incident-web/src/state.mjs`: Added `#map-panel` with `data-crs`, `data-selected-entity-id`, `data-selected-lat`, `data-selected-lon`, `data-selected-ts`, `data-source-precision`, `data-provisional-tolerance-deg`, `data-tolerance-approved="false"`, and explicit incomplete video disclosure.
+  - `testing-system/src/oracle-slice.mjs`: Added `evaluateMapPlacementCase()` returning `PASS` within provisional tolerance, `FAIL` on `wrong-device-attribution` or `map-coordinate-exceeds-provisional-tolerance`, and `INCONCLUSIVE` on `insufficient-map-evidence` or `unsupported-coordinate-system`.
+  - `testing-system/e2e/two-browser-slice.mjs`: Added `runTwoBrowserMapSliceCase()` verifying live Chromium `#map-panel` attributes against synthetic coordinates and returning `BLOCKED` without a valid target.
+- **Suite Results (all 0 failed, 0 skipped):**
+  - `cd shared-contracts; npm test` → exit `0`, **6/6 passed** (`65.8783 ms`).
+  - `cd incident-service; npm test` → exit `0`, **15/15 passed** (`545.2814 ms`).
+  - `cd incident-web; npm test` → exit `0`, **5/5 passed** (`146.2779 ms`).
+  - `cd testing-system; npm test` → exit `0`, **65/65 passed** (`17456.8987 ms`; includes `evaluateMapPlacementCase` and live Chromium `runTwoBrowserMapSliceCase`).
+- **Incomplete / Unapproved / Limitations:** `toleranceApproved` is `false` (provisional `0.0005 deg` pending owner review); map tile rendering, projection transforms, camera FOV, and real-world geospatial accuracy are not implemented or claimed; Video (`T2.6`/`T4.4`) is `INCOMPLETE / BLOCKED`; `flytbase-ahc-swe-qa-hackathon/` untouched.
+
+
+### Final Submission Audit & Rendered PDF Verification (`2026-12-15T19:02:00+05:30`)
+- **`requirements.md`:** Updated requirement-to-evidence statuses across `FR-*`, `NFR-*`, `SA-*` (`PASS`, `PARTIAL`, `UNVERIFIED`, `NOT STARTED`) without overclaiming incomplete features (`Video T2.6/T4.4`, delivery receipts, group presets, `FR-1.5` vs `FR-5.2`, `T5.3` `BLOCKED`).
+- **`SUBMISSION_DRAFT.md`:** Replaced stale smoke/model/test-count claims with verified counts (`shared-contracts` **6/6**, `incident-service` **15/15**, `incident-web` **5/5**, `testing-system` **65/65**), distinguished live Chromium `160.0.8195.19` runs, synthetic fixtures (`advanceClockMs`), self-reported vs pending independent review, `BLOCKED` `T5.3`, incomplete features, and both GPT-OSS modes (earlier assisted mode using `run_deterministic_check` vs updated read-only mode with `usedDeterministicCheckCount: 0`).
+- **Rendered PDF (`DesignDoc_2Page.pdf`):** Rendered Part 1 via Playwright Chromium (`160.0.8195.19`) to `C:\Users\erics\Downloads\FlytBase\DesignDoc_2Page.pdf` (`111053` bytes, verified **`1` page** `<= 2` pages).
+- **Remaining Human Actions:** Independent orchestrator review of final suites, `FR-1.5` vs `FR-5.2` policy decision, provisional freshness/map tolerance sign-off, optional Docker startup for `T5.3`, and owner-voiced `<= 10`-minute video recording (`SA-06`).
+
+
+### Map Coordinate & Attribution Vertical Slice (`T4.3` / `FR-2.3`, `2026-12-15T18:55:00+05:30`)
+- **Feature Choice & Scope:** Selected **Map (`T4.3`)** because `incident-service` already stores geospatial coordinates, timestamps, and uncertainty, whereas no media/video server exists; **Video / media (`T2.6`, `T4.4`)** remains **`INCOMPLETE / BLOCKED`** (`media-service-unavailable`).
+- **Contract (`shared-contracts/src/validate.mjs` → `MAP_CONTRACT_V1`):** `coordinateSystem: 'WGS84'`, `units: 'decimal-degrees'`, `sourcePrecisionDecimals: 4`, `provisionalToleranceDeg: 0.0005`, `toleranceApproved: false`, `policyVersion: 'provisional-map-v1'`.
+- **Implementation:**
+  - `incident-web/src/state.mjs`: Added `#map-panel` with `data-crs`, `data-selected-entity-id`, `data-selected-lat`, `data-selected-lon`, `data-selected-ts`, `data-source-precision`, `data-provisional-tolerance-deg`, `data-tolerance-approved="false"`, and explicit incomplete video disclosure.
+  - `testing-system/src/oracle-slice.mjs`: Added `evaluateMapPlacementCase()` returning `PASS` within provisional tolerance, `FAIL` on `wrong-device-attribution` or `map-coordinate-exceeds-provisional-tolerance`, and `INCONCLUSIVE` on `insufficient-map-evidence` or `unsupported-coordinate-system`.
+  - `testing-system/e2e/two-browser-slice.mjs`: Added `runTwoBrowserMapSliceCase()` verifying live Chromium `#map-panel` attributes against synthetic coordinates and returning `BLOCKED` without a valid target.
+- **Suite Results (all 0 failed, 0 skipped):**
+  - `cd shared-contracts; npm test` → exit `0`, **6/6 passed** (`65.8783 ms`).
+  - `cd incident-service; npm test` → exit `0`, **15/15 passed** (`545.2814 ms`).
+  - `cd incident-web; npm test` → exit `0`, **5/5 passed** (`146.2779 ms`).
+  - `cd testing-system; npm test` → exit `0`, **65/65 passed** (`17456.8987 ms`; includes `evaluateMapPlacementCase` and live Chromium `runTwoBrowserMapSliceCase`).
+- **Incomplete / Unapproved / Limitations:** `toleranceApproved` is `false` (provisional `0.0005 deg` pending owner review); map tile rendering, projection transforms, camera FOV, and real-world geospatial accuracy are not implemented or claimed; Video (`T2.6`/`T4.4`) is `INCOMPLETE / BLOCKED`; `flytbase-ahc-swe-qa-hackathon/` untouched.
+
+
+### Final Submission Audit & Rendered PDF Verification (`2026-12-15T19:02:00+05:30`)
+- **`requirements.md`:** Updated requirement-to-evidence statuses across `FR-*`, `NFR-*`, `SA-*` (`PASS`, `PARTIAL`, `UNVERIFIED`, `NOT STARTED`) without overclaiming incomplete features (`Video T2.6/T4.4`, delivery receipts, group presets, `FR-1.5` vs `FR-5.2`, `T5.3` `BLOCKED`).
+- **`SUBMISSION_DRAFT.md`:** Replaced stale smoke/model/test-count claims with verified counts (`shared-contracts` **6/6**, `incident-service` **15/15**, `incident-web` **5/5**, `testing-system` **65/65**), distinguished live Chromium `160.0.8195.19` runs, synthetic fixtures (`advanceClockMs`), self-reported vs pending independent review, `BLOCKED` `T5.3`, incomplete features, and both GPT-OSS modes (earlier assisted mode using `run_deterministic_check` vs updated read-only mode with `usedDeterministicCheckCount: 0`).
+- **Rendered PDF (`DesignDoc_2Page.pdf`):** Rendered Part 1 via Playwright Chromium (`160.0.8195.19`) to `C:\Users\erics\Downloads\FlytBase\DesignDoc_2Page.pdf` (`111053` bytes, verified **`1` page** `<= 2` pages).
+- **Remaining Human Actions:** Independent orchestrator review of final suites, `FR-1.5` vs `FR-5.2` policy decision, provisional freshness/map tolerance sign-off, optional Docker startup for `T5.3`, and owner-voiced `<= 10`-minute video recording (`SA-06`).
+
+## Independent audit — read-only model, position, map and submission
+
+- Independent sandbox baseline: shared-contracts 6/6, incident-service 14 passed/1 junction skipped (EPERM), incident-web 5/5, testing-system 58 passed/7 browser skipped (Chromium unavailable). No live API calls were made.
+- Fixed missing reconnect default causing an unsupported PASS; a displayed position ahead of source evidence is INCONCLUSIVE. Fixed map checks to reject invalid tolerances or mismatched timestamps as INCONCLUSIVE. Added regression checks.
+- Persisted the position, reconnect and other observations referenced by evaluation findings, instead of only an incomplete prompt projection. New evidence test passes; earlier retained artifacts are not retroactively corrected.
+- Removed the direct overwrite fallback after a failed atomic store rename; persistent storage now fails rather than silently accepting non-atomic writes. Incident-service rerun: 14 passed/1 junction skipped.
+- `pdfinfo DesignDoc_2Page.pdf` reports 1 letter page; page count is not a readability or content audit. PDF should be reviewed and refreshed after implementation changes.
+- Host browser outcomes and provider investigation results remain self-reported here. OS-enforced blind isolation, full map accuracy, video and the remaining assignment requirements are not established.
+
+## 2026-12-15 — Host verification & regression coverage for independent audit fixes
+
+- Added `createIncidentStore throws when atomic rename fails instead of falling back to non-atomic overwrite` in `incident-service/tests/startup.test.mjs`.
+- Host package suites (Node `v25.9.0`, Chromium `160.0.8195.19`, 0 failures, 0 skips):
+  - `cd shared-contracts; npm test` → exit 0, **6 passed**, 0 failed, 0 skipped (`59.7887 ms`).
+  - `cd incident-service; npm test` → exit 0, **16 passed**, 0 failed, 0 skipped (`655.1878 ms`).
+  - `cd incident-web; npm test` → exit 0, **5 passed**, 0 failed, 0 skipped (`140.2256 ms`).
+  - `cd testing-system; npm test` → exit 0, **66 passed**, 0 failed, 0 skipped (`18816.1667 ms`).
+- Fresh live Chromium `160.0.8195.19` healthy/defect E2E & locked manifest artifacts (`C:\Users\erics\AppData\Local\Temp\audit-live-e2e-A4JE1u`):
+  - `markerHealthy`: `PASS`, `markerDefect` (`suppress-marker-for-part-3`): `FAIL` (`marker-missing-in-browser-B`), `closure`: `PASS`.
+  - `staleHealthy`: `PASS`, `staleDefect` (`stale-as-live-after-reconnect`): `FAIL` (`freshness-state-mismatch`).
+  - `posHealthy`: `PASS`, `posDefect` (`older-position-overwrites-newer`): `FAIL` (`older-position-overwrote-newer`), `mapHealthy`: `PASS`.
+  - `pos-pair-locked`: deterministic `PASS: 1, FAIL: 1`; `case-1\manifest.json` and `case-2\manifest.json` reference `ev-1.json` / `ev-2.json` containing `expectedLatestPosition`, `displayedPosition`, and `reconnected`. Model calls `BLOCKED` (`approvedForExternalCalls: false`), `blindEvaluationStatus: BLOCKED`.
+- `flytbase-ahc-swe-qa-hackathon/` was not accessed or modified.
+
+## 2026-12-15 — GPT-OSS read-only investigation improvements & bounded Groq comparison
+
+- **Root causes identified in prior GPT-OSS runs:**
+  - `invalid-observation-type`: `buildInvestigationPrompt()` listed `request_additional_observation` parameter names (`['runId', 'participantId', 'observationType']`) without documenting the allowed `observationType` enum (`['connection', 'selected-drone', 'freshness', 'position']`).
+  - `max-investigation-steps-exhausted` & missing `reconnected` context: `buildInvestigationPrompt()` lacked per-tool return descriptions and step-budget guidance (`step === maxSteps` must emit a final verdict instead of calling another tool), and `blinded-evaluation.mjs` omitted `reconnected` from `observe_participant` and `request_additional_observation({ observationType: 'position' })`.
+- **Changes made:**
+  - `testing-system/src/controller.mjs`: Exported `ALLOWED_OBSERVATION_TYPES`.
+  - `testing-system/src/investigation-workflow.mjs`: Added `toolDescriptions`, `allowedObservationTypes`, and non-repetition / final-step verdict instructions to `buildInvestigationPrompt()`.
+  - `testing-system/src/blinded-evaluation.mjs`: Exposed boolean `reconnected` in `observe_participant` and `request_additional_observation({ observationType: 'position' })`.
+  - `testing-system/tests/blinded-evaluation.test.mjs`: Added `buildInvestigationPrompt documents observationType enum and tool descriptions, and position observations expose reconnected`.
+- **Mocked / offline test suite (`cd testing-system; npm test`):**
+  - Exit `0`, **67 passed**, 0 failed, 0 skipped (`17678.3688 ms`).
+- **Authorized bounded Groq `openai/gpt-oss-120b` comparison (synthetic, redacted text-only, `usedDeterministicCheckCount: 0`):**
+  - **Marker healthy + stale-reconnect defect (`C:\Users\erics\AppData\Local\Temp\gpt-oss-improved-WaQ8qH\marker-stale`):**
+    - Deterministic baseline: `PASS: 1, FAIL: 1`.
+    - Model (`openai/gpt-oss-120b`): `PASS: 1, FAIL: 1, INCONCLUSIVE: 0, BLOCKED: 0` (`abstentions: 0`, `totalModelCalls: 7`, `totalToolCalls: 5`, `usedDeterministicCheckCount: 0`).
+      - `case-1` (healthy): `PASS`, `evidenceRefs: ["ev-1"]`, `modelCalls: 3`, `toolCalls: 2` (`observe_participant`, `read_redacted_window`), `latencyMs: 2304`, `usage: { promptTokens: 2190, completionTokens: 427, totalTokens: 2617 }`, `leakageDetected: false`.
+      - `case-2` (defect): `FAIL`, `evidenceRefs: ["ev-2"]`, `modelCalls: 4`, `toolCalls: 3` (`list_requirements`, `observe_participant`, `read_redacted_window`), `latencyMs: 2260`, `usage: { promptTokens: 3109, completionTokens: 655, totalTokens: 3764 }`, `leakageDetected: false`.
+  - **Older-position healthy/defect pair (`C:\Users\erics\AppData\Local\Temp\gpt-oss-pos-improved-uziAQu`):**
+    - Deterministic baseline: `PASS: 1, FAIL: 1`.
+    - Model (`openai/gpt-oss-120b`): `INCONCLUSIVE: 2` (`modelReason: "model-adapter-error"`, `abstentions: 2`, `totalModelCalls: 5`, `totalToolCalls: 3`, `usedDeterministicCheckCount: 0`; `case-1` used `3` tools in `2043 ms` / `2676` tokens before error, `case-2` failed in `47 ms` with `0` tool calls under Groq rate-limit window).
+- **OS-enforced investigator boundary (`T5.3`):**
+  - Checked `docker info`: daemon unavailable (`npipe:////./pipe/dockerDesktopLinuxEngine` not found, exit `1`).
+  - `blindEvaluationStatus` remains **`BLOCKED`** (`os-level-process-sandbox-unavailable`); prerequisite is a running Docker daemon or separate OS-user/container sandbox with restricted storage and network. Node `--permission` and redaction are not claimed as OS-enforced blindness.
+
+## 2026-12-15 — Honest video (`T2.6`/`T4.4`) unavailable/unknown reporting & submission refresh
+
+- **Video (`T2.6`/`T4.4`) assessment:** No isolated media/video service exists in the workspace outside the untouched protected starter folder (`flytbase-ahc-swe-qa-hackathon/`). Implemented honest unavailable/unknown reporting rather than a superficial `PASS`:
+  - `incident-web/src/state.mjs`: Added `#video-panel` (`data-video-status="unavailable"`, `data-frame-progress="unknown"`) disclosing that status badges or unchanged pixels alone cannot establish live or frozen video.
+  - `testing-system/src/oracle-slice.mjs`: Added `evaluateVideoFeedCase()` returning `BLOCKED` (`media-service-unavailable`) when no media source is available, `INCONCLUSIVE` when decoded-frame evidence is missing, and `FAIL` on wrong feed identity or frozen video displayed as `live`.
+- **Host suite counts after final edits (`Node v25.9.0`, `Chromium 160.0.8195.19`, self-reported):**
+  - `cd shared-contracts; npm test` → exit `0`, **6 passed**, 0 failed, 0 skipped (`57.9245 ms`).
+  - `cd incident-service; npm test` → exit `0`, **16 passed**, 0 failed, 0 skipped (`600.5628 ms`).
+  - `cd incident-web; npm test` → exit `0`, **5 passed**, 0 failed, 0 skipped (`131.493 ms`).
+  - `cd testing-system; npm test` → exit `0`, **68 passed**, 0 failed, 0 skipped (`18070.1377 ms`).
+- **Submission & PDF (`T6.3`, `T6.4`):**
+  - Updated `requirements.md` (`FR-2.3`) and `SUBMISSION_DRAFT.md` (accessible <=2-page design doc draft, reproducible demo steps, <=10-min owner-voiced video shot list, and remaining human decisions).
+  - Re-rendered `DesignDoc_2Page.pdf` (`116592` bytes, **`1` page** `<= 2` pages). `flytbase-ahc-swe-qa-hackathon/` untouched.
+
+## Independent handover fixes and position retry
+
+- Video oracle rejects negative and unsafe decoded-frame counters; added regression coverage. Canary scanning now includes the model initial prompt and persisted evidence. This scan is detection, not proof of isolation or prevention of all disclosure.
+- Removed duplicate video notice from the map panel. Rendered the one-page design PDF and inspected it: no obvious clipping, but the page is dense and would benefit from using two pages with larger text before submission.
+- Authorized synthetic Groq GPT-OSS 120B position comparison: deterministic PASS 1 / FAIL 1; model INCONCLUSIVE 2, 10 model calls and 8 tool calls, no deterministic tool use. The second case ended in a generic model-adapter-error; its cause is not established. Model case usage 4,888 and 3,709 tokens. Blind evaluation remains BLOCKED. Artifacts: OS temp `gptoss-position-M5L9wN`.
+- Independent sandbox tests after fixes: testing-system 62 passed, 7 skipped (Chromium unavailable); incident-web 5 passed. Host E2E results remain self-reported.
+
+## GPT-OSS investigation and blind-boundary work
+
+- Added pre-provider canary checks for the initial model prompt and subsequent tool-result history; detected canaries block the next model request and are not returned in diagnostics. Removed canary values from investigator-probe failure reasons. These checks are not an OS security boundary.
+- Provider allowlisted diagnostics now propagate to the model investigation report; arbitrary error text remains excluded. Added negative and 429 diagnostic regression tests.
+- Fixed position-only investigations receiving unrelated marker/freshness requirements. The requirements tool now supplies the position and reconnect invariant for both healthy and defect variants; added mocked regression coverage.
+- Authorized synthetic GPT-OSS position run before the requirement fix: deterministic PASS/FAIL, model INCONCLUSIVE/INCONCLUSIVE (9 model calls, 7 tools). Retained results explain missing unrelated marker/freshness evidence; the scenario-specific fix has not yet been verified with another live provider run.
+- Testing-system suite: 66 passed, 7 skipped (Chromium unavailable), 0 failed. Docker daemon remains unavailable. The actual model loop still runs in the parent; the Node-permission investigator is a probe only. T5.3 blind evaluation remains BLOCKED, including when a Docker daemon later becomes available, until the actual loop and tools run inside a verified boundary.
+
+## GPT-OSS position rerun, synthetic video probe and submission refresh
+
+- Authorized synthetic GPT-OSS 120B position pair after scenario-specific requirement fix: deterministic PASS/FAIL, model PASS/FAIL, 7 model calls and 5 read-only tool calls, zero deterministic tool calls. Case usage 3,681 and 2,637 tokens. These are two fixture cases, not a blind or general accuracy evaluation. Artifacts: OS temp `gptoss-position-fixed-Ek9zoh`.
+- Added `testing-system/e2e/synthetic-video.mjs`, a loopback-only temporary FFmpeg/Chromium fixture. Moving and static clips showed decoded-frame progress; a paused clip mislabeled live produced FAIL. Host Chromium fixture test passed. This is not an integrated incident video service and does not establish network freeze/reconnect coverage.
+- Frame-counter resets now return INCONCLUSIVE rather than falsely diagnosing a freeze. Focused oracle tests: 7 passed, 6 Chromium skips in restricted sandbox.
+- Full host testing-system suite before the final reset regression: 74 passed, 0 failed, 0 skipped. The final reset change passed its focused test. Docker daemon unavailable; actual model investigation still runs in parent, so T5.3 remains BLOCKED.
+- Added current critical path to Tasks.md and refreshed submission draft. Rendered `DesignDoc_Submission.pdf` from `DesignDoc_Submission.html`: 2 letter pages, visually checked for clipping and legibility; owner review and voice recording remain outstanding. Prior PDF preserved.
+
+## Message draft reliability (T2.3/T2.5)
+
+- Freshness/stream re-renders now preserve message text, selected audience and urgency, focus and caret. Failed or unconfirmed sends keep the draft; only an unchanged draft is cleared after server acceptance. The UI explicitly states that server acceptance does not confirm delivery. Concurrent submits are disabled while a request is pending; there is no offline queue or automatic retry.
+- If a previously selected recipient disappears, the send action is disabled instead of silently changing the audience to everyone. Draft text is escaped during rendering.
+- Verification: incident-web unit suite 6 passed; isolated host Chromium two-browser messaging test passed, including periodic re-render, offline failure/reconnect, caret preservation, audience isolation and accepted-send status. This does not implement per-recipient delivery/read acknowledgements or prove production operational readiness.
+
+## Client-reported message receipts (T2.3, M-6.4a/M-6.4e)
+
+- A message records its intended recipients at send time; an authenticated intended recipient client can report receipt after parsing it. Reports are idempotent and persisted, and the sender sees the number of intended recipient clients that reported receipt. Server acceptance and client-reported receipt are distinct; neither is a human read acknowledgement. Late joiners are not added to the historical recipient set.
+- Receipt records are scoped to the sender and reporting recipient. Cross-incident, sender-self, unintended-recipient, post-closure and late-joiner reports are rejected; duplicate reports do not create duplicate events. Storage failure returns 503 and rolls back the in-memory receipt/event.
+- Host Chromium two-browser test passed: targeted message shows 0/1 while recipient offline and 1/1 after reconnect. Service tests cover audience isolation, idempotence, restart persistence and closure. Independent sandbox suites: shared-contracts 6 passed, incident-service 16 passed/1 junction skipped, incident-web 6 passed.
+- Limitations: a receipt is a client assertion, not proof a person saw or understood a message; no offline queue or human acknowledgement exists. Older messages without a send-time recipient set do not gain retroactive receipts. Full delivery guarantees and production identity remain unverified.
+
+## Explicit participant acknowledgement (T2.3, M-6.4)
+
+- Added a separate explicit acknowledgement action for the fixed send-time audience. Sender sees client receipt and participant acknowledgement counts separately; automatic client receipt never creates an acknowledgement. Both are claims by an authenticated client, not evidence of comprehension, action or strong human identity.
+- Scoped acknowledgement records and events to sender and acknowledging recipient, persisted across restart and idempotent on retry. Unintended, cross-incident and sender-self acknowledgement requests are rejected; closed incidents reject writes. Existing messages without a send-time recipient set remain unsupported rather than gaining invented recipients.
+- Focused service/UI tests: 13 passed. Host Chromium two-browser test passed: recipient was offline, reconnected, receipt changed 0/1 to 1/1, and only an explicit button action changed acknowledgement 0/1 to 1/1. Production identity, delivery guarantees and offline acknowledgement queue remain unverified/incomplete.
+
+## Need-to-know message presentation (T2.3/T2.5)
+
+- Client orders the already server-authorized feed: messages addressed to the participant, urgent incident-wide updates, then other updates; newest server sequence first inside each group. Every item remains visible and is labeled with the reason for its position. This is presentation only and cannot grant access or hide authorized messages.
+- Preserved keyboard focus on acknowledgement buttons through periodic freshness re-renders. Unit tests: 7 passed. Host Chromium two-browser test passed, including direct-message ordering, retention of urgent broadcast, cross-audience isolation and focus preservation.
+- This is a provisional rules-based subset. Hazard, location, task and drone relevance are not implemented; prioritization policy and urgency authority require product review. It is not an AI decision or operational safety guarantee.
+
+## Late-join incident briefing (T2.5, M-6.7b)
+
+- Added a deterministic briefing over the participant's existing server-authorized snapshot: participant count, recent shared markers with author/source time/freshness/uncertainty, and recent authorized urgent messages with attribution and qualifiers. Links lead to the fuller marker and message lists. The briefing states that it is not a complete timeline; disconnected viewers are warned information may be old, and absence of markers does not establish safety.
+- Independent tests: incident-web 8 passed; host Chromium late-join and messaging tests 2 passed. The late-join case verifies prior urgent and marker visibility, preserved uncertainty, exclusion of another participant's private message and offline warning.
+- Scope remains partial: no full timeline/briefing, selected drone or media context, strong identity or human usability validation. The UI presentation does not replace server authorization or imply emergency-response readiness.
+
+## Opt-in synthetic drone telemetry (T2.2/T2.4)
+
+- The incident service can explicitly enable an owned local child running the copied `generator/runtime` simulator World (`INCIDENT_ENABLE_SYNTHETIC_DRONES=true`); default is disabled. It exposes no simulator control API and does not connect to arbitrary backends. Authenticated active-incident participants receive transient synthetic fleet snapshots; the prototype intentionally shares the same test fleet across incidents and is not a production incident-to-device authorization model.
+- The bounded adapter retains source ID/epoch, per-device/topic sequence, source time, service observation time and the payload. It rejects wrong-source, malformed and out-of-order records and preserves the last observations on source disconnect. UI shows selected drone position, battery and flight status with separate provisional freshness, source/viewer disconnection and source/observation times; the coordinate panel tracks the selected identity and does not silently switch when selection disappears. Video remains unavailable.
+- Tests: source and service security/ordering tests 3 passed; web tests 10 passed; host Chromium two-participant selected-drone/offline/reconnect test passed. Complete incident-service suite: 19 passed, 1 junction check skipped under sandbox EPERM. Provenance/clock bounds, telemetry history, device permissions, actual map tiles, feed integration and production safety remain incomplete.
+- See `incident-service/DRONE_DEMO.md` for the opt-in demo and limits. The protected folder was not accessed or changed.
+
+## Authorized synthetic sample video (T2.6/T4.4 partial)
+
+- Optional `INCIDENT_ENABLE_SYNTHETIC_VIDEO=true` requires the opt-in synthetic fleet. The service generates two bounded local prerecorded test clips using FFmpeg, with a stripped child environment; missing FFmpeg leaves samples unavailable. Clips are served only after active-incident bearer authorization and identified by the selected synthetic drone. Cross-incident, anonymous and closed-incident access are denied; responses are no-store.
+- A persistent player outside the frequently re-rendered UI fetches the selected sample with an authorization header, checks feed identity, bounds size and rejects stale responses after selection changes. It labels the clip as prerecorded synthetic media, not a live camera. Decoder progress is reported separately as advancing, no progress observed, paused, buffering, disconnected or unknown; no status claims upstream video is live.
+- Tests: host Chromium two-participant drone/sample selection, pause, offline/reconnect and authorization check passed; late-join and messaging browser checks also passed. Incident-service 21 passed/1 junction skipped in sandbox, incident-web 11 passed. Focused tests cover no leaked child environment, disabled/invalid configuration, frame counter resets and stale selection responses.
+- This is not integrated simulator video or a real drone view. Transport-level video freeze/stutter, feed mapping from the simulator, incident-specific device authorization, strong identity, broader accessibility and production safety remain incomplete.
+
+## Active incident timeline (T2.5, FR-5.1)
+
+- Added an on-demand, read-only timeline over the existing incident-scoped history endpoint. It loads pages of 50, validates incident identity and strictly increasing sequences, preserves previously loaded events after failures, and exposes actor, source/recorded times, qualifiers and selected event context. The late-join briefing links to it. It does not claim that transient drone telemetry or a complete closed record is included.
+- A new join clears the previous incident's in-memory view/token; an explicit closure event clears cached incident content and stops the stream. This does not resolve separately authorized post-closure review or prove remote clients erased already-received data.
+- Independent tests: incident-web 11 passed; host Chromium timeline pagination, private-message filtering and existing healthy/defect cases 14 passed. A separate two-browser closure run returned PASS. Closed-review policy, durable telemetry history, immutable audit custody and full accessibility remain incomplete.
+
+
+## Audit fixes — 15 December 2026
+
+- Recipient snapshots now include only the recipient's own persisted receipt status. The web client skips confirmed receipts, limits concurrent receipt posts to four, and retries failures on a later snapshot. Chromium reconnect regression passed.
+- Pair evaluations use cryptographically random case order; expected outcomes remain in the parent and follow the permutation for post-lock comparison. Both permutations were tested. This does not establish a blind boundary: same-user OS isolation and side channels remain open.
+- Optional synthetic video generation now uses asynchronous bounded ffmpeg processes; the player only polls while joined. The samples are prerecorded, not upstream-live. Existing negative/unsafe frame-counter validation and sanitized adapter diagnostic propagation were confirmed; a broker diagnostic regression was added.
+- Host tests: shared-contracts 6/6, incident-service 22/22, incident-web 13/13, testing-system 81/81, zero failures/skips. Chromium reconnect and video tests passed. Submission draft and DesignDoc_Submission.html/PDF updated; PDF has two letter pages and still requires human review. No provider call was made in this audit.

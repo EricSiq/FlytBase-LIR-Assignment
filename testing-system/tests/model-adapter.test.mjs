@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createFakeLocalAdapter, createModelRunner, validateModelResponse } from '../src/model-adapter.mjs';
+import { createFakeLocalAdapter, createModelRunner, MODEL_RESPONSE_CONTRACT, validateModelResponse } from '../src/model-adapter.mjs';
 import { validateFinding } from '../src/validate.mjs';
 
 test('model response rejects non-object usage', () => {
@@ -130,4 +130,112 @@ test('model runner rejects malformed responses and enforces timeout, cancellatio
   await bounded.run({ runId: 'run-1', prompt: 'second' });
   assert.equal(bounded.getTraces().length, 1);
   assert.equal(bounded.isTraceTruncated(), true);
+});
+
+
+test('adapter traces allowlist diagnostic codes and discard arbitrary exception text', async () => {
+  for (const [provider, message, expected] of [
+    ['gemini', 'gemini-http-404', 'gemini-http-404'],
+    ['groq', 'groq-http-401', 'groq-http-401'],
+    ['gemini', 'gemini-http-404 secret-token', 'unclassified-adapter-error'],
+    ['local-fake', 'credential=secret-token', 'unclassified-adapter-error'],
+  ]) {
+    const adapter = createFakeLocalAdapter({ provider, respond: () => { throw new Error(message); } });
+    const runner = createModelRunner({ adapter });
+    await runner.run({ runId: 'run-1', prompt: 'x' });
+    assert.equal(runner.getTraces()[0].detail, expected);
+    assert.equal(JSON.stringify(runner.getTraces()).includes('secret-token'), false);
+  }
+});
+
+test('Groq classifies HTTP 400 safely and sends Qwen3 JSON-mode reasoning options', async () => {
+  const { createGroqAdapter } = await import('../src/groq-adapter.mjs');
+  let sentBody = null;
+  const adapter = createGroqAdapter({
+    model: 'qwen/qwen3.8-27b',
+    env: { GROQ_API: 'groq-secret-xyz' },
+    maxCompletionTokens: 128,
+    fetchImpl: async (_url, init) => {
+      sentBody = JSON.parse(init.body);
+      return {
+        ok: false,
+        status: 400,
+        json: async () => ({ error: { code: 'unsupported_parameter', param: 'reasoning_format', message: 'RAW_SECRET_MSG' } }),
+      };
+    },
+  });
+  await assert.rejects(() => adapter.complete({ prompt: 'hi' }), { message: 'groq-http-400:unsupported-param' });
+  assert.equal(sentBody.reasoning_format, 'hidden');
+  assert.equal(sentBody.reasoning_effort, 'none');
+  assert.deepEqual(sentBody.response_format, { type: 'json_object' });
+});
+
+test('Gemini distinguishes network error from timeout and retries once on timeout', async () => {
+  const { createGeminiAdapter } = await import('../src/gemini-adapter.mjs');
+  const netAdapter = createGeminiAdapter({
+    env: { GEMINI_API_KEY: 'gem-secret-xyz' },
+    fetchImpl: async () => { throw new TypeError('fetch failed'); },
+  });
+  await assert.rejects(() => netAdapter.complete({ prompt: 'hi' }), (err) => err.message === 'gemini-network-error' && err.timingStages?.stage === 'connect-or-ttfb');
+
+  let calls = 0;
+  const retryAdapter = createGeminiAdapter({
+    env: { GEMINI_API_KEY: 'gem-secret-xyz' },
+    timeoutMs: 25,
+    retryOnTimeout: true,
+    fetchImpl: async (_url, { signal }) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ verdict: 'PASS', summary: 'ok', evidenceRefs: ['ev-1'], uncertainty: [] }) }] } }],
+        }),
+      };
+    },
+  });
+  const out = await retryAdapter.complete({ prompt: 'hi' });
+  assert.equal(calls, 2);
+  assert.equal(out.verdict, 'PASS');
+});
+
+
+test('Groq GPT-OSS uses supported reasoning options without Qwen settings', async () => {
+  const { createGroqAdapter } = await import('../src/groq-adapter.mjs');
+  let body;
+  const adapter = createGroqAdapter({ env: { GROQ_API: 'fake' }, fetchImpl: async (_url, init) => {
+    body = JSON.parse(init.body);
+    return { ok: true, json: async () => ({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ verdict: 'INCONCLUSIVE', summary: 'unknown', evidenceRefs: [], uncertainty: ['missing'] }) } }] }) };
+  } });
+  await adapter.complete({ prompt: 'test' });
+  assert.equal(body.model, 'openai/gpt-oss-120b');
+  assert.equal(body.reasoning_effort, 'low');
+  assert.equal(Object.hasOwn(body, 'reasoning_format'), false);
+});
+
+test('MODEL_RESPONSE_CONTRACT and validateModelResponse enforce exact tool-call and final-verdict shapes', () => {
+  assert.deepEqual(MODEL_RESPONSE_CONTRACT.allowedVerdicts, ['PASS', 'FAIL', 'INCONCLUSIVE', 'BLOCKED']);
+  assert.equal(MODEL_RESPONSE_CONTRACT.toolCallResponse.action, 'call_tool');
+
+  assert.equal(validateModelResponse({
+    action: 'call_tool',
+    toolName: 'observe_participant',
+    args: { runId: 'case-1', participantId: 'part-2' },
+    verdict: 'INCONCLUSIVE',
+    summary: 'inspect participant state',
+    evidenceRefs: [],
+    uncertainty: ['awaiting-observation'],
+  }).ok, true);
+
+  for (const invalidCall of [
+    { action: 'call_tool', toolName: 'observe_participant', args: { runId: 'case-1', participantId: 'part-2' }, verdict: 'PASS', summary: 'bad', evidenceRefs: ['ev-1'], uncertainty: [] },
+    { action: 'call_tool', toolName: '', args: {}, verdict: 'INCONCLUSIVE', summary: 'bad', evidenceRefs: [], uncertainty: ['u'] },
+    { action: 'other', toolName: 'observe_participant', args: {}, verdict: 'INCONCLUSIVE', summary: 'bad', evidenceRefs: [], uncertainty: ['u'] },
+  ]) {
+    assert.equal(validateModelResponse(invalidCall).ok, false);
+  }
 });

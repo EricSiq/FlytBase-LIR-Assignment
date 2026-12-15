@@ -4,8 +4,10 @@ import {
   PROVISIONAL_THRESHOLDS_MS,
   assertIncidentScope,
   computeFreshnessState,
+  isMessageVisibleTo,
   validateFreshnessView,
   validateMarkerEvent,
+  validateMessageEvent,
 } from '../../shared-contracts/src/validate.mjs';
 
 const ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
@@ -70,7 +72,7 @@ function computeParticipantFreshness(participant, nowUtcMs) {
 /**
  * Manages isolated incident lifecycle, durable ordered events, deduplication, and reconnect reconciliation.
  */
-export function createIncidentManager(store, { defectMode = null } = {}) {
+export function createIncidentManager(store, { defectMode = null, nowMs = () => Date.now(), getDroneTelemetry = () => null } = {}) {
   const subscribers = new Map(); // incidentId -> Set<{ res, role, participantId }>
   let cachedState = null;
   const dedupIndex = new Map(); // incidentId -> Map<dedupKey, event>
@@ -104,19 +106,40 @@ export function createIncidentManager(store, { defectMode = null } = {}) {
     return (incident?.markers?.length ?? 0) > 1 && eventId !== incident.markers[0]?.eventId;
   }
 
-  function visibleMarkersFor(incident, participantId) {
+  function visibleMarkersFor(incident, participantId, sinceSeq = null) {
+    if (defectMode === 'stale-as-live-after-reconnect' && sinceSeq !== null && sinceSeq > 0) {
+      const rewrittenAt = nowMs();
+      return incident.markers.map((m) => ({ ...m, receivedAtUtcMs: rewrittenAt }));
+    }
     if (defectMode !== 'suppress-marker-for-part-3' || participantId !== 'part-3') return incident.markers;
     return incident.markers.slice(0, 1);
   }
 
+  function filterVisibleEvent(ev, participantId) {
+    if (ev?.kind === 'message_receipt' || ev?.kind === 'message_acknowledgement') return ev.payload?.senderId === participantId || ev.payload?.recipientId === participantId;
+    if (ev?.kind === 'message_added') return isMessageVisibleTo(ev.payload, participantId);
+    return true;
+  }
+
   function broadcast(incidentId, eventName, data, seq) {
     const idLine = Number.isInteger(seq) ? `id: ${seq}\n` : '';
-    const payload = `${idLine}event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
     const inc = getState().incidents[incidentId];
     for (const sub of getSubscribers(incidentId)) {
       if (eventName === 'marker_added' && isMarkerSuppressedFor(inc, sub.participantId, data?.eventId)) continue;
-      if (!sub.res.writableEnded) sub.res.write(payload);
+      if (eventName === 'message_added' && !isMessageVisibleTo(data, sub.participantId)) continue;
+      if (['message_receipt', 'message_acknowledgement'].includes(eventName) && data.senderId !== sub.participantId && data.recipientId !== sub.participantId) continue;
+      const visible = eventName === 'message_added' ? messageForViewer(data, sub.participantId) : data;
+      if (!sub.res.writableEnded) sub.res.write(`${idLine}event: ${eventName}\ndata: ${JSON.stringify(visible)}\n\n`);
     }
+  }
+
+  // Receipt details are visible only to the original sender, never to unrelated recipients.
+  function messageForViewer(message, participantId) {
+    const { delivery, ...publicMessage } = message;
+    if (!delivery) return publicMessage;
+    if (message.actorId === participantId) return { ...publicMessage, delivery };
+    if (!delivery.recipientIds.includes(participantId)) return publicMessage;
+    return { ...publicMessage, acknowledgementEligible: true, receivedByYou: Object.hasOwn(delivery.received ?? {}, participantId), acknowledgedByYou: Object.hasOwn(delivery.acknowledged ?? {}, participantId) };
   }
 
   function closeAllSubscribers(incidentId, reason) {
@@ -178,7 +201,7 @@ export function createIncidentManager(store, { defectMode = null } = {}) {
     const ownerId = 'part-1';
     const ownerToken = makeToken();
     const inviteToken = makeToken();
-    const now = Date.now();
+    const now = nowMs();
 
     state.incidents[incidentId] = {
       schemaVersion: CONTRACT_VERSION,
@@ -196,6 +219,7 @@ export function createIncidentManager(store, { defectMode = null } = {}) {
         { tokenHash: hashToken(ownerToken), participantId: ownerId, role: 'owner' },
       ],
       markers: [],
+      messages: [],
       events: [],
     };
     store.saveAll(state);
@@ -259,7 +283,7 @@ export function createIncidentManager(store, { defectMode = null } = {}) {
 
     const participantId = `part-${inc.participants.length + 1}`;
     const participantToken = makeToken();
-    const now = Date.now();
+    const now = nowMs();
     const participant = {
       participantId,
       name: participantName.trim(),
@@ -324,12 +348,13 @@ export function createIncidentManager(store, { defectMode = null } = {}) {
     const sinceSeq = parseSinceSeq(sinceSeqRaw);
     if (sinceSeq === null) return { status: 400, body: { error: 'invalid-since-seq' } };
 
-    const now = Date.now();
+    const now = nowMs();
     const participants = auth.incident.participants.map((p) => ({
       ...p,
       freshness: computeParticipantFreshness(p, now),
     }));
-    const missedEvents = (auth.incident.events ?? []).filter((e) => e.seq > sinceSeq);
+    const missedEvents = (auth.incident.events ?? []).filter((e) => e.seq > sinceSeq && filterVisibleEvent(e, auth.session.participantId));
+    const messages = (auth.incident.messages ?? []).filter((m) => isMessageVisibleTo(m, auth.session.participantId)).map((m) => messageForViewer(m, auth.session.participantId));
 
     return {
       status: 200,
@@ -342,6 +367,8 @@ export function createIncidentManager(store, { defectMode = null } = {}) {
         latestSeq: auth.incident.nextSeq ?? 0,
         participants,
         markers: auth.incident.markers,
+        messages,
+        droneTelemetry: getDroneTelemetry(),
         missedEvents,
       },
     };
@@ -361,9 +388,10 @@ export function createIncidentManager(store, { defectMode = null } = {}) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 500) return { status: 400, body: { error: 'invalid-limit' } };
     }
 
-    const filtered = (auth.incident.events ?? []).filter((e) => e.seq > sinceSeq);
+    const filtered = (auth.incident.events ?? []).filter((e) => e.seq > sinceSeq && filterVisibleEvent(e, auth.session.participantId));
     const events = filtered.slice(0, limit);
-    const now = Date.now();
+    const messages = (auth.incident.messages ?? []).filter((m) => isMessageVisibleTo(m, auth.session.participantId)).map((m) => messageForViewer(m, auth.session.participantId));
+    const now = nowMs();
     return {
       status: 200,
       body: {
@@ -376,6 +404,7 @@ export function createIncidentManager(store, { defectMode = null } = {}) {
         totalMatchingEvents: filtered.length,
         hasMore: filtered.length > limit,
         events,
+        messages,
         participants: auth.incident.participants.map((p) => ({
           ...p,
           freshness: computeParticipantFreshness(p, now),
@@ -408,7 +437,7 @@ export function createIncidentManager(store, { defectMode = null } = {}) {
       return { status: 400, body: { error: 'invalid-position' } };
     }
 
-    const now = Date.now();
+    const now = nowMs();
     const tsCheck = resolveTimestampWithUncertainty(rawPos?.sourceTimestampUtcMs, now, rawPos?.uncertainty);
     if (tsCheck.error) return { status: 400, body: { error: tsCheck.error } };
 
@@ -452,7 +481,7 @@ export function createIncidentManager(store, { defectMode = null } = {}) {
       return { status: 200, body: { ...existing.payload, seq: existing.seq, deduplicated: true } };
     }
 
-    const now = Date.now();
+    const now = nowMs();
     const tsCheck = resolveTimestampWithUncertainty(rawMarker?.sourceTimestampUtcMs, now, rawMarker?.uncertainty);
     if (tsCheck.error) return { status: 400, body: { error: tsCheck.error } };
 
@@ -491,6 +520,101 @@ export function createIncidentManager(store, { defectMode = null } = {}) {
     return { status: 201, body: { ...storedMarker, deduplicated: false } };
   }
 
+  function addMessage(incidentId, bearerToken, rawMsg) {
+    const auth = authenticate(incidentId, bearerToken);
+    if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
+    if (auth.incident.status !== 'active') return { status: 403, body: { error: 'incident-closed' } };
+    if (rawMsg?.mediaType !== undefined || rawMsg?.attachments !== undefined) {
+      return { status: 400, body: { error: 'unsupported-message-type' } };
+    }
+
+    const clientEventId = rawMsg?.clientEventId ?? null;
+    if (clientEventId !== null && (typeof clientEventId !== 'string' || !ID_RE.test(clientEventId))) {
+      return { status: 400, body: { error: 'invalid-client-event-id' } };
+    }
+    const existing = findDuplicate(auth.incident, auth.session.participantId, 'message_added', clientEventId);
+    if (existing) {
+      const stored = (auth.incident.messages ?? []).find((m) => m.seq === existing.seq);
+      return { status: 200, body: { ...messageForViewer(stored ?? existing.payload, auth.session.participantId), seq: existing.seq, deduplicated: true } };
+    }
+
+    const audience = rawMsg?.audience ?? 'all';
+    if (Array.isArray(audience)) {
+      const knownIds = new Set((auth.incident.participants ?? []).map((p) => p.participantId));
+      if (!audience.every((id) => typeof id === 'string' && knownIds.has(id))) {
+        return { status: 400, body: { error: 'unknown-audience-participant' } };
+      }
+    }
+
+    const now = nowMs();
+    const tsCheck = resolveTimestampWithUncertainty(rawMsg?.sourceTimestampUtcMs, now, rawMsg?.uncertainty);
+    if (tsCheck.error) return { status: 400, body: { error: tsCheck.error } };
+
+    const candidate = {
+      schemaVersion: CONTRACT_VERSION,
+      incidentId: rawMsg?.incidentId ?? incidentId,
+      eventId: `msg-${randomBytes(12).toString('hex')}`,
+      actorId: auth.session.participantId,
+      createdAtUtcMs: tsCheck.sourceTimestampUtcMs,
+      audience,
+      urgency: rawMsg?.urgency ?? 'normal',
+      body: rawMsg?.body,
+      uncertainty: tsCheck.uncertainty,
+    };
+
+    const scopeCheck = assertIncidentScope(candidate, incidentId);
+    if (!scopeCheck.ok) return { status: 403, body: { error: scopeCheck.error } };
+
+    const valid = validateMessageEvent(candidate);
+    if (!valid.ok) return { status: 400, body: { error: valid.error } };
+
+    const ev = appendEvent(auth.incident, {
+      kind: 'message_added',
+      actorId: auth.session.participantId,
+      clientEventId,
+      sourceTimestampUtcMs: tsCheck.sourceTimestampUtcMs,
+      receivedAtUtcMs: now,
+      uncertainty: tsCheck.uncertainty,
+      payload: { ...valid.value, receivedAtUtcMs: now },
+    });
+    const recipientIds = (audience === 'all' ? auth.incident.participants.map((p) => p.participantId) : [...new Set(audience)]).filter((id) => id !== auth.session.participantId);
+    const storedMsg = { ...valid.value, seq: ev.seq, receivedAtUtcMs: now, delivery: { recipientIds, received: {}, acknowledged: {} } };
+    if (!Array.isArray(auth.incident.messages)) auth.incident.messages = [];
+    auth.incident.messages.push(storedMsg);
+    store.saveAll(auth.state);
+    broadcast(incidentId, 'message_added', storedMsg, ev.seq);
+
+    return { status: 201, body: { ...messageForViewer(storedMsg, auth.session.participantId), deduplicated: false } };
+  }
+
+  function acknowledgeMessage(incidentId, bearerToken, messageId, kind = 'receipt') {
+    const auth = authenticate(incidentId, bearerToken);
+    if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
+    if (auth.incident.status !== 'active') return { status: 403, body: { error: 'incident-closed' } };
+    const message = (auth.incident.messages ?? []).find((m) => m.eventId === messageId);
+    const recipientId = auth.session.participantId;
+    if (!message || !message.delivery?.recipientIds?.includes(recipientId)) return { status: 404, body: { error: 'message-not-found' } };
+    if (!['receipt', 'acknowledgement'].includes(kind)) return { status: 400, body: { error: 'invalid-acknowledgement-kind' } };
+    const isReceipt = kind === 'receipt';
+    const field = isReceipt ? 'received' : 'acknowledged';
+    const status = isReceipt ? 'client-receipt-recorded' : 'participant-acknowledgement-recorded';
+    message.delivery[field] ??= {};
+    if (Object.hasOwn(message.delivery[field], recipientId)) return { status: 200, body: { status, deduplicated: true } };
+    const now = nowMs();
+    message.delivery[field][recipientId] = now;
+    const payload = { messageId, senderId: message.actorId, recipientId, receivedAtUtcMs: now };
+    const eventKind = isReceipt ? 'message_receipt' : 'message_acknowledgement';
+    const event = appendEvent(auth.incident, { kind: eventKind, actorId: recipientId, clientEventId: null, sourceTimestampUtcMs: now, receivedAtUtcMs: now, uncertainty: null, payload });
+    try { store.saveAll(auth.state); } catch {
+      delete message.delivery[field][recipientId];
+      auth.incident.events.pop();
+      auth.incident.nextSeq -= 1;
+      return { status: 503, body: { error: 'receipt-not-persisted' } };
+    }
+    broadcast(incidentId, eventKind, { ...payload, seq: event.seq }, event.seq);
+    return { status: 201, body: { status, deduplicated: false } };
+  }
+
   function closeIncident(incidentId, bearerToken) {
     const auth = authenticate(incidentId, bearerToken);
     if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
@@ -499,7 +623,7 @@ export function createIncidentManager(store, { defectMode = null } = {}) {
       return { status: 200, body: { incidentId, status: 'closed', closedAtUtcMs: auth.incident.closedAtUtcMs } };
     }
 
-    const now = Date.now();
+    const now = nowMs();
     auth.incident.status = 'closed';
     auth.incident.closedAtUtcMs = now;
     appendEvent(auth.incident, {
@@ -539,23 +663,46 @@ export function createIncidentManager(store, { defectMode = null } = {}) {
     set.add(sub);
 
     if (sinceSeq !== null) {
-      for (const ev of (auth.incident.events ?? []).filter((e) => e.seq > sinceSeq)) {
+      for (const ev of (auth.incident.events ?? []).filter((e) => e.seq > sinceSeq && filterVisibleEvent(e, auth.session.participantId))) {
         if (ev.kind === 'marker_added' && isMarkerSuppressedFor(auth.incident, auth.session.participantId, ev.payload?.eventId)) continue;
-        res.write(`id: ${ev.seq}\nevent: ${ev.kind}\ndata: ${JSON.stringify(ev.kind === 'marker_added' ? { ...ev.payload, seq: ev.seq } : ev)}\n\n`);
+        const payload = ['marker_added', 'message_added', 'message_receipt', 'message_acknowledgement'].includes(ev.kind) ? { ...ev.payload, seq: ev.seq } : ev;
+        res.write(`id: ${ev.seq}\nevent: ${ev.kind}\ndata: ${JSON.stringify(payload)}\n\n`);
       }
     }
 
-    const now = Date.now();
+    const now = nowMs();
+    const participants = auth.incident.participants.map((p) => {
+      let participantView = p;
+      // Intentional switchable T6.1 test defect: overwrite newer position with an older one on reconnect.
+      if (defectMode === 'older-position-overwrites-newer' && sinceSeq !== null && sinceSeq > 0 && p.lastPosition) {
+        const olderPos = (auth.incident.events ?? []).find(
+          (e) => e.kind === 'participant_position' && e.actorId === p.participantId && e.seq < p.lastPosition.seq,
+        );
+        if (olderPos?.payload) {
+          participantView = { ...p, lastPosition: { ...olderPos.payload, seq: olderPos.seq } };
+        }
+      }
+      return { ...participantView, freshness: computeParticipantFreshness(participantView, now) };
+    });
     res.write(`id: ${auth.incident.nextSeq ?? 0}\nevent: snapshot\ndata: ${JSON.stringify({
       incidentId: auth.incident.incidentId,
       status: auth.incident.status,
       latestSeq: auth.incident.nextSeq ?? 0,
-      participants: auth.incident.participants.map((p) => ({ ...p, freshness: computeParticipantFreshness(p, now) })),
-      markers: visibleMarkersFor(auth.incident, auth.session.participantId),
+      droneTelemetry: getDroneTelemetry(),
+      participants,
+      markers: visibleMarkersFor(auth.incident, auth.session.participantId, sinceSeq),
+      messages: (auth.incident.messages ?? []).filter((m) => isMessageVisibleTo(m, auth.session.participantId)).map((m) => messageForViewer(m, auth.session.participantId)),
     })}\n\n`);
 
     req.on('close', () => set.delete(sub));
     return null;
+  }
+
+  // Ephemeral shared synthetic fleet updates are sent only to active incident subscribers.
+  function publishDroneTelemetry(snapshot) {
+    for (const incident of Object.values(getState().incidents ?? {})) {
+      if (incident.status === 'active') broadcast(incident.incidentId, 'drone_telemetry', snapshot);
+    }
   }
 
   function closeAllStreams() {
@@ -571,6 +718,9 @@ export function createIncidentManager(store, { defectMode = null } = {}) {
     getHistory,
     updatePosition,
     addMarker,
+    addMessage,
+    acknowledgeMessage,
+    publishDroneTelemetry,
     closeIncident,
     openStream,
     closeAllStreams,

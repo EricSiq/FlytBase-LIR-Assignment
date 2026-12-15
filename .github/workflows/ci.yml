@@ -1,0 +1,56 @@
+name: LIR Assignment CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Contracts, Service, Web & Testing System
+    runs-on: ubuntu-latest
+    env:
+      NODE_NO_WARNINGS: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Safety & secret hygiene check
+        run: |
+          if git ls-files '*.env' '*.pem' '*.key' | grep -q .; then
+            echo "Tracked secret file detected"
+            exit 1
+          fi
+
+      - name: Install generator & Playwright Chromium
+        run: |
+          npm --prefix generator ci --no-audit --no-fund
+          if [ -f generator/runtime/package-lock.json ]; then
+            npm --prefix generator/runtime ci --no-audit --no-fund
+          fi
+          npx --prefix generator playwright install chromium --with-deps
+
+      - name: Run shared-contracts tests
+        run: npm --prefix shared-contracts test
+
+      - name: Run incident-service tests
+        run: npm --prefix incident-service test
+
+      - name: Run incident-web tests
+        run: npm --prefix incident-web test
+
+      - name: Run testing-system tests (offline + Chromium E2E, no external LLM calls)
+        run: npm --prefix testing-system test
+
+      - name: Run generator tests
+        run: npm --prefix generator test

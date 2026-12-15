@@ -24,7 +24,7 @@ function killProcessTree(child) {
 
 /**
  * Executes a tool script in a separate killable child process tree.
- * On timeout or AbortSignal abort, kills the process tree so local descendants cannot continue mutating state.
+ * On timeout or abort, attempts process-tree termination; detached descendants or termination failures may survive.
  * Cannot roll back remote side effects already transmitted before termination.
  */
 export function runKillableToolProcess({ scriptPath, input = {}, timeoutMs = 5000, signal } = {}) {
@@ -70,7 +70,8 @@ export function runKillableToolProcess({ scriptPath, input = {}, timeoutMs = 500
 }
 
 const ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
-const OBSERVATION_TYPES = new Set(['connection', 'selected-drone', 'freshness', 'position']);
+export const ALLOWED_OBSERVATION_TYPES = Object.freeze(['connection', 'selected-drone', 'freshness', 'position']);
+const OBSERVATION_TYPES = new Set(ALLOWED_OBSERVATION_TYPES);
 
 const TOOL_SPECS = Object.freeze({
   list_requirements: ['scenarioId'],
@@ -83,6 +84,9 @@ const TOOL_SPECS = Object.freeze({
 });
 
 export const SCOPED_TOOL_NAMES = Object.freeze(Object.keys(TOOL_SPECS));
+export const READ_ONLY_TOOL_SPECS = Object.freeze(
+  Object.fromEntries(Object.entries(TOOL_SPECS).filter(([name]) => !MUTATING_TOOLS.has(name))),
+);
 
 function isPlainObject(v) {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);

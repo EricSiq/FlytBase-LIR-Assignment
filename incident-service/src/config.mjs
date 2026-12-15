@@ -117,6 +117,15 @@ export function loadConfig(env = process.env) {
     throw new Error(`non-synthetic-simulator-rejected: "${simulatorTarget}"`);
   }
 
+  const droneMode = env.INCIDENT_ENABLE_SYNTHETIC_DRONES ?? 'false';
+  if (!['true', 'false'].includes(droneMode)) throw new Error('invalid-synthetic-drone-mode');
+  const syntheticDronesEnabled = droneMode === 'true';
+
+  const videoMode = env.INCIDENT_ENABLE_SYNTHETIC_VIDEO ?? 'false';
+  if (!['true', 'false'].includes(videoMode)) throw new Error('invalid-synthetic-video-mode');
+  if (videoMode === 'true' && !syntheticDronesEnabled) throw new Error('synthetic-video-requires-drones');
+  const syntheticVideoEnabled = videoMode === 'true';
+
   const rawLogMax = env.INCIDENT_LOG_MAX_BYTES ?? '65536';
   const logMaxBytes = Number(rawLogMax);
   if (!Number.isInteger(logMaxBytes) || logMaxBytes < 1024 || logMaxBytes > 10485760) {
@@ -145,6 +154,8 @@ export function loadConfig(env = process.env) {
     ownedTempDir,
     logMaxBytes,
     syntheticOnly: true,
+    syntheticDronesEnabled,
+    syntheticVideoEnabled,
   });
 }
 

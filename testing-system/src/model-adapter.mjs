@@ -4,6 +4,17 @@ const VERDICTS = new Set(['PASS', 'FAIL', 'INCONCLUSIVE', 'BLOCKED']);
 const REF_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const RESPONSE_KEYS = new Set(['verdict', 'summary', 'evidenceRefs', 'uncertainty', 'usage', 'action', 'toolName', 'args']);
 
+export const MODEL_RESPONSE_CONTRACT = Object.freeze({
+  schemaVersion: 1,
+  allowedVerdicts: Object.freeze(['PASS', 'FAIL', 'INCONCLUSIVE', 'BLOCKED']),
+  finalResponseFields: Object.freeze(['verdict', 'summary', 'evidenceRefs', 'uncertainty']),
+  toolCallResponse: Object.freeze({
+    action: 'call_tool',
+    verdict: 'INCONCLUSIVE',
+    requiredFields: Object.freeze(['action', 'toolName', 'args', 'verdict', 'summary', 'evidenceRefs', 'uncertainty']),
+  }),
+});
+
 function isPlainObject(v) {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 }
@@ -184,15 +195,23 @@ export function createModelRunner({
         : signal?.aborted
           ? 'model-cancelled'
           : 'model-adapter-error';
+      // Arbitrary exception text can contain credentials or response bodies.
+      const message = typeof err?.message === 'string' ? err.message : '';
+      const allowed = provider === 'gemini'
+        ? /^gemini-(?:http-[1-5][0-9]{2}|network-error|empty-response|invalid-json|invalid-response-shape|incomplete-response|request-failed|timeout|cancelled)$/
+        : provider === 'groq'
+          ? /^groq-(?:http-400:(?:model-access|unsupported-param|malformed-request)|http-[1-5][0-9]{2}|empty-response|invalid-json|invalid-response-shape|incomplete-response|request-failed|timeout|cancelled)$/
+          : null;
+      const detail = allowed?.test(message) ? message : 'unclassified-adapter-error';
       const ref = appendTrace({
         traceRef,
         runId,
         status: 'error',
         durationMs: Date.now() - started,
         error: reason,
-        detail: err?.message ?? 'error',
+        detail,
       });
-      return { status: 'INCONCLUSIVE', reason, modelTrace: makeTraceMeta(ref) };
+      return { status: 'INCONCLUSIVE', reason, diagnostic: detail, modelTrace: makeTraceMeta(ref) };
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);

@@ -315,3 +315,162 @@ test('late-join catch-up and read-only incident history enforce authorization, w
     await srv.close();
   }
 });
+
+test('advanceClockMs consistently drives join, position, marker, and freshness evaluations', async () => {
+  const srv = createIncidentServer({});
+  try {
+    const { host, port } = await srv.start();
+    const base = `http://${host}:${port}`;
+    const created = await postJson(`${base}/v1/incidents`, { title: 'Clock Check', ownerName: 'Owner' });
+    const { incidentId, ownerToken, inviteToken } = created.body;
+    const joined = await postJson(`${base}/v1/incidents/${incidentId}/join`, { inviteToken, participantName: 'Crew 1' });
+    const pToken = joined.body.participantToken;
+
+    const pos = await postJson(`${base}/v1/incidents/${incidentId}/position`, { lat: 12.97, lon: 77.59, sourceTimestampUtcMs: Date.now() }, pToken);
+    assert.equal(pos.status, 201);
+    srv.advanceClockMs(20000);
+    const snap = await (await fetch(`${base}/v1/incidents/${incidentId}`, {
+      headers: { authorization: `Bearer ${ownerToken}` },
+    })).json();
+    const crew = snap.participants.find((p) => p.participantId === joined.body.participantId);
+    assert.equal(crew.freshness.state, 'stale');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('authorized participant-to-participant and incident-wide messaging enforces audience, reconnect, cross-incident, and persistence', async () => {
+  const testRoot = getOwnedTestRoot();
+  const dataDir = mkdtempSync(join(testRoot, 'msg-persist-'));
+  const srv1 = createIncidentServer({ INCIDENT_DATA_DIR: dataDir });
+  let srv2;
+  try {
+    const a1 = await srv1.start();
+    const base1 = `http://${a1.host}:${a1.port}`;
+    const incA = (await postJson(`${base1}/v1/incidents`, { title: 'Msg A', ownerName: 'Owner A' })).body;
+    const incB = (await postJson(`${base1}/v1/incidents`, { title: 'Msg B', ownerName: 'Owner B' })).body;
+    const p2 = (await postJson(`${base1}/v1/incidents/${incA.incidentId}/join`, { inviteToken: incA.inviteToken, participantName: 'Crew 2' })).body;
+    const p3 = (await postJson(`${base1}/v1/incidents/${incA.incidentId}/join`, { inviteToken: incA.inviteToken, participantName: 'Crew 3' })).body;
+
+    // Broadcast + targeted message.
+    const broadcastRes = await postJson(`${base1}/v1/incidents/${incA.incidentId}/messages`, {
+      body: 'Pull back from east wall', audience: 'all', urgency: 'urgent', clientEventId: 'msg-all-1',
+    }, incA.ownerToken);
+    assert.equal(broadcastRes.status, 201);
+    assert.deepEqual(broadcastRes.body.delivery.recipientIds, [p2.participantId, p3.participantId]);
+    assert.deepEqual(broadcastRes.body.delivery.received, {});
+
+    const directRes = await postJson(`${base1}/v1/incidents/${incA.incidentId}/messages`, {
+      body: 'Crew 2 check valve 4', audience: [p2.participantId], urgency: 'normal', clientEventId: 'msg-p2-1',
+    }, incA.ownerToken);
+    assert.equal(directRes.status, 201);
+
+    // The same client id from another sender must not collapse distinct messages in the UI.
+    const collision = await postJson(`${base1}/v1/incidents/${incA.incidentId}/messages`, {
+      body: 'Distinct sender event', audience: [incA.participantId ?? 'part-1'], clientEventId: 'msg-p2-1',
+    }, p2.participantToken);
+    assert.equal(collision.status, 201);
+    assert.notEqual(collision.body.eventId, directRes.body.eventId);
+
+    // Unsupported mediaType & unknown audience & cross-incident rejections.
+    const mediaRej = await postJson(`${base1}/v1/incidents/${incA.incidentId}/messages`, {
+      body: 'photo', mediaType: 'image/png',
+    }, p2.participantToken);
+    assert.equal(mediaRej.status, 400);
+    assert.equal(mediaRej.body.error, 'unsupported-message-type');
+
+    const unknownAud = await postJson(`${base1}/v1/incidents/${incA.incidentId}/messages`, {
+      body: 'hi', audience: ['part-999'],
+    }, p2.participantToken);
+    assert.equal(unknownAud.status, 400);
+
+    const crossPost = await postJson(`${base1}/v1/incidents/${incA.incidentId}/messages`, {
+      body: 'intruder',
+    }, incB.ownerToken);
+    assert.equal(crossPost.status, 403);
+
+    // Audience filtering on GET /incidents/:id (reconnect catch-up) and GET /history.
+    const stateP2 = await (await fetch(`${base1}/v1/incidents/${incA.incidentId}?sinceSeq=0`, {
+      headers: { authorization: `Bearer ${p2.participantToken}` },
+    })).json();
+    const stateP3 = await (await fetch(`${base1}/v1/incidents/${incA.incidentId}?sinceSeq=0`, {
+      headers: { authorization: `Bearer ${p3.participantToken}` },
+    })).json();
+    assert.equal(stateP2.messages.length, 3);
+    assert.equal(stateP3.messages.length, 1);
+    assert.equal(stateP3.messages[0].eventId, broadcastRes.body.eventId);
+    assert.equal(stateP3.missedEvents.some((e) => e.payload?.eventId === directRes.body.eventId), false);
+
+    const histP3 = await (await fetch(`${base1}/v1/incidents/${incA.incidentId}/history?sinceSeq=0`, {
+      headers: { authorization: `Bearer ${p3.participantToken}` },
+    })).json();
+    assert.equal(histP3.events.some((e) => e.payload?.eventId === directRes.body.eventId), false);
+
+    // Persistence across restart + closure write denial.
+    await srv1.close();
+    srv2 = createIncidentServer({ INCIDENT_DATA_DIR: dataDir });
+    const a2 = await srv2.start();
+    const base2 = `http://${a2.host}:${a2.port}`;
+    const afterRestartP2 = await (await fetch(`${base2}/v1/incidents/${incA.incidentId}`, {
+      headers: { authorization: `Bearer ${p2.participantToken}` },
+    })).json();
+    assert.equal(afterRestartP2.messages.length, 3);
+
+    await postJson(`${base2}/v1/incidents/${incA.incidentId}/close`, {}, incA.ownerToken);
+    const afterClose = await postJson(`${base2}/v1/incidents/${incA.incidentId}/messages`, { body: 'late' }, p2.participantToken);
+    assert.equal(afterClose.status, 403);
+  } finally {
+    await srv1.close();
+    if (srv2) await srv2.close();
+  }
+});
+
+
+test('client receipt is scoped, idempotent, and retained across restart', async () => {
+  const testRoot = getOwnedTestRoot();
+  const dataDir = mkdtempSync(join(testRoot, 'receipt-persist-'));
+  const first = createIncidentServer({ INCIDENT_DATA_DIR: dataDir });
+  let second;
+  try {
+    const { host, port } = await first.start();
+    const origin = `http://${host}:${port}`;
+    const incident = (await postJson(`${origin}/v1/incidents`, { title: 'Receipt', ownerName: 'Owner' })).body;
+    const other = (await postJson(`${origin}/v1/incidents`, { title: 'Other', ownerName: 'Other owner' })).body;
+    const a = (await postJson(`${origin}/v1/incidents/${incident.incidentId}/join`, { inviteToken: incident.inviteToken, participantName: 'A' })).body;
+    const b = (await postJson(`${origin}/v1/incidents/${incident.incidentId}/join`, { inviteToken: incident.inviteToken, participantName: 'B' })).body;
+    const sent = await postJson(`${origin}/v1/incidents/${incident.incidentId}/messages`, { body: 'Check the gate', audience: [a.participantId] }, incident.ownerToken);
+    const receiptPath = `${origin}/v1/incidents/${incident.incidentId}/messages/${sent.body.eventId}/receipt`;
+    assert.equal((await postJson(receiptPath, {}, b.participantToken)).status, 404);
+    assert.equal((await postJson(receiptPath, {}, other.ownerToken)).status, 403);
+    assert.equal((await postJson(receiptPath, {}, incident.ownerToken)).status, 404);
+    const late = (await postJson(`${origin}/v1/incidents/${incident.incidentId}/join`, { inviteToken: incident.inviteToken, participantName: 'Late' })).body;
+    assert.equal((await postJson(receiptPath, {}, late.participantToken)).status, 404);
+    const receipt = await postJson(receiptPath, {}, a.participantToken);
+    assert.equal(receipt.status, 201);
+    assert.equal((await postJson(receiptPath, {}, a.participantToken)).body.deduplicated, true);
+    const ackPath = `${origin}/v1/incidents/${incident.incidentId}/messages/${sent.body.eventId}/acknowledgement`;
+    assert.equal((await postJson(ackPath, {}, b.participantToken)).status, 404);
+    assert.equal((await postJson(ackPath, {}, other.ownerToken)).status, 403);
+    assert.equal((await postJson(ackPath, {}, incident.ownerToken)).status, 404);
+    assert.equal((await postJson(ackPath, {}, a.participantToken)).status, 201);
+    assert.equal((await postJson(ackPath, {}, a.participantToken)).body.deduplicated, true);
+    const senderState = await (await fetch(`${origin}/v1/incidents/${incident.incidentId}`, { headers: { authorization: `Bearer ${incident.ownerToken}` } })).json();
+    const recipientState = await (await fetch(`${origin}/v1/incidents/${incident.incidentId}`, { headers: { authorization: `Bearer ${a.participantToken}` } })).json();
+    const outsiderState = await (await fetch(`${origin}/v1/incidents/${incident.incidentId}`, { headers: { authorization: `Bearer ${b.participantToken}` } })).json();
+    assert.ok(Number.isFinite(senderState.messages[0].delivery.received[a.participantId]));
+    assert.ok(Number.isFinite(senderState.messages[0].delivery.acknowledged[a.participantId]));
+    assert.equal(recipientState.messages[0].delivery, undefined);
+    assert.equal(recipientState.messages[0].receivedByYou, true);
+    assert.equal(recipientState.messages[0].acknowledgedByYou, true);
+    assert.equal(outsiderState.messages.length, 0);
+    assert.equal(outsiderState.missedEvents.some((e) => e.kind === 'message_receipt' || e.kind === 'message_acknowledgement'), false);
+    await first.close();
+    second = createIncidentServer({ INCIDENT_DATA_DIR: dataDir });
+    const addr = await second.start();
+    const after = await (await fetch(`http://${addr.host}:${addr.port}/v1/incidents/${incident.incidentId}`, { headers: { authorization: `Bearer ${incident.ownerToken}` } })).json();
+    assert.ok(Number.isFinite(after.messages[0].delivery.received[a.participantId]));
+    assert.ok(Number.isFinite(after.messages[0].delivery.acknowledged[a.participantId]));
+    await postJson(`http://${addr.host}:${addr.port}/v1/incidents/${incident.incidentId}/close`, {}, incident.ownerToken);
+    assert.equal((await postJson(`http://${addr.host}:${addr.port}/v1/incidents/${incident.incidentId}/messages/${sent.body.eventId}/receipt`, {}, a.participantToken)).status, 403);
+  } finally { await first.close(); if (second) await second.close(); }
+});
