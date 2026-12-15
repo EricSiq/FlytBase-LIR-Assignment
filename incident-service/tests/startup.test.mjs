@@ -38,6 +38,42 @@ test('starts on loopback with OS-assigned port, reports ready, and cleans up own
   }
 });
 
+test('startup remains unready until optional video initialization completes and concurrent starts wait', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const srv = createIncidentServer({ INCIDENT_ENABLE_SYNTHETIC_DRONES: 'true', INCIDENT_ENABLE_SYNTHETIC_VIDEO: 'true' }, { videoFactory: () => gate });
+  try {
+    const first = srv.start();
+    while (!srv.address()) await new Promise((resolve) => setTimeout(resolve, 5));
+    const addr = srv.address();
+    assert.equal((await fetch(`http://${addr.host}:${addr.port}/readyz`)).status, 503);
+    let secondFinished = false;
+    const second = srv.start().then((result) => { secondFinished = true; return result; });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(secondFinished, false);
+    release(null);
+    assert.deepEqual(await first, await second);
+    assert.equal((await fetch(`http://${addr.host}:${addr.port}/readyz`)).status, 200);
+  } finally { release(null); await srv.close(); }
+});
+
+test('startup failure after binding closes the listener and cleans owned storage', async () => {
+  let rejectVideo;
+  const gate = new Promise((_, reject) => { rejectVideo = reject; });
+  const srv = createIncidentServer({ INCIDENT_ENABLE_SYNTHETIC_DRONES: 'true', INCIDENT_ENABLE_SYNTHETIC_VIDEO: 'true' }, { videoFactory: () => gate });
+  try {
+    const started = srv.start();
+    while (!srv.address()) await new Promise((resolve) => setTimeout(resolve, 5));
+    const addr = srv.address();
+    rejectVideo(new Error('synthetic-video-init-failed'));
+    await assert.rejects(started, /synthetic-video-init-failed/);
+    assert.equal(srv.isReady(), false);
+    assert.equal(srv.address(), null);
+    assert.equal(existsSync(srv.config.dataDir), false);
+    await assert.rejects(() => fetch(`http://${addr.host}:${addr.port}/healthz`));
+  } finally { await srv.close(); }
+});
+
 test('cleans up owned temp dir on failed start but preserves caller-provided dataDir', async () => {
   const blocker = createIncidentServer({});
   const testRoot = getOwnedTestRoot();

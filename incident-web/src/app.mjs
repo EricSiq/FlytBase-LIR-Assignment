@@ -1,5 +1,5 @@
 import { createSyntheticVideoPlayer } from './synthetic-video-player.mjs';
-import { acknowledgeMessage, confirmMessage, connectIncidentStream, fetchIncidentHistory, fetchIncidentState, joinIncident, sendMessage } from './client.mjs';
+import { acknowledgeMessage, confirmMessage, connectIncidentStream, fetchIncidentHistory, fetchIncidentState, joinIncident, postSharedMarker, sendMessage } from './client.mjs';
 import { applyMarkerEvent, applyMessageEvent, applyMessageReceipt, applyMessageAcknowledgement, applySnapshot, applyHistoryPage, createInitialViewState, renderParticipantView } from './state.mjs';
 
 const root = document.getElementById('app');
@@ -13,13 +13,50 @@ const receiptsInFlight = new Set();
 const confirmedReceipts = new Set();
 const receiptQueue = new Map();
 const acknowledgementsInFlight = new Set();
+const boundEvents = new WeakMap();
+let interactionPatchPending = false;
+function bindOnce(element, type, handler) {
+  if (!element) return;
+  let events = boundEvents.get(element);
+  if (!events) { events = new Set(); boundEvents.set(element, events); }
+  if (!events.has(type)) { events.add(type); element.addEventListener(type, handler); }
+}
+function stopFreshnessTimer() {
+  if (freshnessTimer) clearInterval(freshnessTimer);
+  freshnessTimer = null;
+}
+
+// Update around the focused control without detaching it; native selects and
+// number-input editing state cannot be restored after replacing the node.
+function patchAroundActive(current, replacement, active) {
+  if (current === active) return;
+  if (current.nodeType === 1 && replacement.nodeType === 1) {
+    for (const attribute of [...current.attributes]) if (!replacement.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
+    for (const attribute of replacement.attributes) if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
+  }
+  const oldChildren = [...current.childNodes];
+  const newChildren = [...replacement.childNodes];
+  const activeIndex = oldChildren.findIndex((node) => node === active || node.contains?.(active));
+  if (activeIndex < 0 || !newChildren[activeIndex]
+    || oldChildren[activeIndex].nodeType !== newChildren[activeIndex].nodeType
+    || oldChildren[activeIndex].nodeName !== newChildren[activeIndex].nodeName) throw new Error('active-control-path-changed');
+  for (let i = 0; i < Math.max(oldChildren.length, newChildren.length); i++) {
+    if (i === activeIndex) patchAroundActive(oldChildren[i], newChildren[i], active);
+    else if (!newChildren[i]) oldChildren[i]?.remove();
+    else if (!oldChildren[i]) current.append(newChildren[i].cloneNode(true));
+    else oldChildren[i].replaceWith(newChildren[i].cloneNode(true));
+  }
+}
+root?.addEventListener('focusout', () => {
+  if (interactionPatchPending) setTimeout(() => { if (interactionPatchPending) { interactionPatchPending = false; render(); } }, 0);
+});
 function drainReceipts() {
   while (receiptsInFlight.size < 4 && receiptQueue.size) {
     const [key, entry] = receiptQueue.entries().next().value;
     receiptQueue.delete(key);
     receiptsInFlight.add(key);
     acknowledgeMessage('', entry)
-      .then(() => confirmedReceipts.add(key))
+      .then(() => { if (activeToken === entry.token && view.incidentId === entry.incidentId) confirmedReceipts.add(key); })
       .catch(() => {}) // The next snapshot retries a failed receipt.
       .finally(() => { receiptsInFlight.delete(key); drainReceipts(); });
   }
@@ -106,6 +143,8 @@ function startStream() {
       } else if (eventName === 'closed' || eventName === 'incident_closed') {
         const incidentId = view.incidentId;
         stopStream();
+        stopFreshnessTimer();
+        confirmedReceipts.clear();
         activeToken = null;
         view = { ...createInitialViewState(), incidentId, joinStatus: 'closed', connectionStatus: 'closed' };
       }
@@ -128,19 +167,26 @@ window.addEventListener('offline', () => {
 });
 
 window.addEventListener('online', () => {
-  if (!activeToken || view.joinStatus === 'closed') return;
+  if (!activeToken || view.joinStatus !== 'joined') return;
   startStream();
 });
 
 function render() {
   if (!root) return;
   const active = document.activeElement;
-  const focusedName = active?.form?.id === 'message-form' ? active.name : null;
+  const focusedForm = ['message-form', 'marker-form'].includes(active?.form?.id) ? active.form.id : null;
+  const focusedName = focusedForm ? active.name : null;
   const focusedAcknowledgement = active?.dataset?.ackMessage ?? null;
   const focusedDroneSelection = active?.id === 'drone-selection';
   const focusedHistory = active?.id === 'history-load';
-  const selection = focusedName === 'body' ? [active.selectionStart, active.selectionEnd] : null;
-  root.innerHTML = renderParticipantView(view, Date.now());
+  const selection = ['body', 'label'].includes(focusedName) ? [active.selectionStart, active.selectionEnd] : null;
+  const markup = renderParticipantView(view, Date.now());
+  if (view.joinStatus === 'joined' && root.contains(active) && ['INPUT', 'SELECT'].includes(active?.tagName)) {
+    const template = document.createElement('template');
+    template.innerHTML = markup;
+    try { patchAroundActive(root, template.content, active); interactionPatchPending = true; }
+    catch { root.innerHTML = markup; interactionPatchPending = false; }
+  } else { root.innerHTML = markup; interactionPatchPending = false; }
   samplePlayer.sync(view, activeToken);
   if (focusedDroneSelection) root.querySelector('#drone-selection')?.focus({ preventScroll: true });
   if (focusedHistory) root.querySelector('#history-load')?.focus({ preventScroll: true });
@@ -149,16 +195,16 @@ function render() {
     replacement?.focus({ preventScroll: true });
   }
   if (focusedName) {
-    const replacement = root.querySelector(`#message-form [name="${focusedName}"]`);
+    const replacement = root.querySelector(`#${focusedForm} [name="${focusedName}"]`);
     replacement?.focus({ preventScroll: true });
     if (selection && replacement?.setSelectionRange) replacement.setSelectionRange(...selection);
   }
-  document.getElementById('drone-selection')?.addEventListener('change', (event) => {
+  bindOnce(document.getElementById('drone-selection'), 'change', (event) => {
     view = { ...view, selectedDroneId: event.target.value };
     render();
   });
   const form = document.getElementById('join-form');
-  form?.addEventListener('submit', async (ev) => {
+  bindOnce(form, 'submit', async (ev) => {
     ev.preventDefault();
     if (view.joinStatus === 'joined' || view.joinStatus === 'joining') return;
     const data = new FormData(form);
@@ -166,6 +212,8 @@ function render() {
     const inviteToken = String(data.get('inviteToken') ?? '').trim();
     const participantName = String(data.get('participantName') ?? '').trim();
     stopStream();
+    stopFreshnessTimer();
+    confirmedReceipts.clear();
     activeToken = null;
     view = { ...createInitialViewState(), joinStatus: 'joining', incidentId };
     render();
@@ -182,12 +230,15 @@ function render() {
       }
       startStream();
     } catch (err) {
+      stopStream();
+      stopFreshnessTimer();
+      activeToken = null;
       view = { ...view, joinStatus: 'error', connectionStatus: 'disconnected', error: err.message };
     }
     render();
   });
 
-  document.getElementById('history-load')?.addEventListener('click', async () => {
+  bindOnce(document.getElementById('history-load'), 'click', async () => {
     if (!activeToken || !view.incidentId || view.joinStatus !== 'joined' || view.historyStatus === 'loading') return;
     const incidentId = view.incidentId;
     const token = activeToken;
@@ -205,33 +256,67 @@ function render() {
     render();
   });
 
+  const markerForm = document.getElementById('marker-form');
+  for (const field of markerForm?.querySelectorAll('[name]') ?? []) {
+    bindOnce(field, 'input', () => {
+      view = { ...view, markerDraft: { ...view.markerDraft, [field.name]: field.value, requestId: null }, markerStatus: '' };
+    });
+  }
+  bindOnce(markerForm, 'submit', async (ev) => {
+    ev.preventDefault();
+    if (!activeToken || !view.incidentId || view.joinStatus !== 'joined' || view.markerSending) return;
+    const draft = view.markerDraft;
+    const lat = Number(draft.lat); const lon = Number(draft.lon); const label = draft.label.trim();
+    if (!label || !draft.lat.trim() || !draft.lon.trim() || !Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180) {
+      view = { ...view, markerStatus: 'Enter a label and valid latitude and longitude.' }; render(); return;
+    }
+    const incidentId = view.incidentId; const token = activeToken;
+    const requestId = draft.requestId ?? crypto.randomUUID();
+    view = { ...view, markerDraft: { ...draft, requestId }, markerSending: true, markerStatus: 'Sharing...' };
+    render();
+    try {
+      const marker = await postSharedMarker('', { incidentId, token, label, lat, lon, clientEventId: requestId });
+      if (activeToken !== token || view.incidentId !== incidentId || view.joinStatus !== 'joined') return;
+      view = applyMarkerEvent(view, marker);
+      view = { ...view, markerDraft: { label: '', lat: '', lon: '', requestId: null }, markerSending: false, markerStatus: 'Marker accepted by server.' };
+    } catch {
+      if (activeToken !== token || view.incidentId !== incidentId || view.joinStatus !== 'joined') return;
+      view = { ...view, markerSending: false, markerStatus: 'Share could not be confirmed. Draft preserved; retry safely when connected.' };
+    }
+    render();
+  });
+
   for (const button of root.querySelectorAll('[data-ack-message]')) {
-    button.addEventListener('click', async () => {
+    bindOnce(button, 'click', async () => {
       const messageId = button.dataset.ackMessage;
-      if (!activeToken || !view.incidentId || view.joinStatus !== 'joined' || !messageId || acknowledgementsInFlight.has(messageId)) return;
-      acknowledgementsInFlight.add(messageId);
+      const incidentId = view.incidentId; const token = activeToken;
+      const ackKey = JSON.stringify([incidentId, token, messageId]);
+      if (!token || !incidentId || view.joinStatus !== 'joined' || !messageId || acknowledgementsInFlight.has(ackKey)) return;
+      acknowledgementsInFlight.add(ackKey);
       button.disabled = true;
       try {
-        await confirmMessage('', { incidentId: view.incidentId, token: activeToken, messageId });
+        await confirmMessage('', { incidentId, token, messageId });
+        if (activeToken !== token || view.incidentId !== incidentId || view.joinStatus !== 'joined') return;
         view = { ...view, messages: view.messages.map((m) => m.eventId === messageId ? { ...m, acknowledgedByYou: true } : m), messageStatus: 'Acknowledgement recorded.' };
       } catch {
+        if (activeToken !== token || view.incidentId !== incidentId || view.joinStatus !== 'joined') return;
         view = { ...view, messageStatus: 'Acknowledgement could not be confirmed. Retry when connected.' };
       } finally {
-        acknowledgementsInFlight.delete(messageId);
+        acknowledgementsInFlight.delete(ackKey);
         render();
       }
     });
   }
   const msgForm = document.getElementById('message-form');
   for (const field of msgForm?.querySelectorAll('[name]') ?? []) {
-    field.addEventListener('input', () => {
+    bindOnce(field, 'input', () => {
       view = { ...view, messageDraft: { ...view.messageDraft, [field.name]: field.value }, messageStatus: '' };
     });
-    if (field.tagName === 'SELECT') field.addEventListener('change', () => {
+    if (field.tagName === 'SELECT') bindOnce(field, 'change', () => {
       view = { ...view, messageDraft: { ...view.messageDraft, [field.name]: field.value }, messageStatus: '' };
     });
   }
-  msgForm?.addEventListener('submit', async (ev) => {
+  bindOnce(msgForm, 'submit', async (ev) => {
     ev.preventDefault();
     if (!activeToken || !view.incidentId || view.joinStatus !== 'joined' || view.messageSending) return;
     const data = new FormData(msgForm);

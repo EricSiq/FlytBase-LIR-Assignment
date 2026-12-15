@@ -1,0 +1,89 @@
+{
+  "status": "OK",
+  "verdict": "PASS",
+  "summary": "Participant reconnected and displayed position matches the latest source position, satisfying both requirements.",
+  "evidenceRefs": [
+    "ev-1"
+  ],
+  "uncertainty": [],
+  "steps": 4,
+  "history": [
+    {
+      "step": 1,
+      "toolName": "list_requirements",
+      "ok": true,
+      "error": null,
+      "data": {
+        "scenarioId": "sc-eval",
+        "requirements": [
+          "after-reconnect-displayed-position-matches-latest-source-position",
+          "reconnect-must-be-observed"
+        ],
+        "freshnessThresholdsMs": {
+          "liveMaxAgeMs": 5000,
+          "delayedMaxAgeMs": 15000
+        },
+        "evidenceRefs": []
+      }
+    },
+    {
+      "step": 2,
+      "toolName": "observe_participant",
+      "ok": true,
+      "error": null,
+      "data": {
+        "runId": "case-1",
+        "participantId": "part-2",
+        "connectionStatus": "connected",
+        "expectedLatestPosition": {
+          "lat": 12.98,
+          "lon": 77.61,
+          "seq": 4
+        },
+        "displayedPosition": {
+          "lat": 12.98,
+          "lon": 77.61,
+          "seq": 4
+        },
+        "reconnected": true,
+        "evidenceRefs": [
+          "ev-1"
+        ]
+      }
+    },
+    {
+      "step": 3,
+      "toolName": "read_redacted_window",
+      "ok": true,
+      "error": null,
+      "data": {
+        "runId": "case-1",
+        "participantId": "part-2",
+        "fromUtcMs": 0,
+        "toUtcMs": 60000,
+        "lastUpdateUtcMs": null,
+        "observedAtUtcMs": null,
+        "ageMs": null,
+        "eventCount": 0,
+        "maxEventSeq": null,
+        "evidenceRefs": [
+          "ev-1"
+        ]
+      }
+    }
+  ],
+  "modelCalls": 4,
+  "toolCalls": 3,
+  "toolNamesUsed": [
+    "list_requirements",
+    "observe_participant",
+    "read_redacted_window"
+  ],
+  "usedDeterministicCheck": false,
+  "latencyMs": 2956,
+  "usage": {
+    "promptTokens": 3119,
+    "completionTokens": 562,
+    "totalTokens": 3681
+  }
+}

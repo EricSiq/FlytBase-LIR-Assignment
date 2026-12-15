@@ -1,0 +1,15 @@
+{
+  "runId": "case-2",
+  "connectionStatus": "connected",
+  "expectedLatestPosition": {
+    "lat": 12.98,
+    "lon": 77.61,
+    "seq": 4
+  },
+  "displayedPosition": {
+    "lat": 12.97,
+    "lon": 77.59,
+    "seq": 3
+  },
+  "reconnected": true
+}

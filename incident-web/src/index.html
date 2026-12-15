@@ -21,16 +21,14 @@
     .badge-unavailable, .badge-unknown { background: #475569; }
     @media (min-width: 768px) {
       .lir-join form { flex-direction: row; }
-      .synthetic-video-panel { max-width: 936px; margin: 0 auto 12px; }
-    .synthetic-video-panel video { width: 100%; max-width: 480px; background: #020617; }
-    .lir-grid { grid-template-columns: 1fr 1fr; }
+      .lir-grid { grid-template-columns: 1fr 1fr; }
     }
   </style>
 </head>
 <body>
   <div id="app"></div>
   <section id="synthetic-video-panel" class="lir-panel synthetic-video-panel" aria-labelledby="synthetic-video-heading" hidden>
-    <h2 id="synthetic-video-heading">Synthetic sample video</h2>
+    <h2 id="synthetic-video-heading">Prerecorded synthetic sample</h2>
     <p>Prerecorded local test sample only; not a live drone camera or a view of the incident.</p>
     <video id="synthetic-video" controls muted playsinline loop aria-label="Selected drone synthetic sample"></video>
     <p id="synthetic-video-status" role="status">Sample unavailable; frame progress unknown.</p>

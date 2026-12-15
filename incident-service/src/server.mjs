@@ -63,7 +63,7 @@ async function readJsonBody(req) {
 /**
  * Creates an isolated, loopback-only incident-service HTTP/SSE server.
  */
-export function createIncidentServer(rawEnv = process.env) {
+export function createIncidentServer(rawEnv = process.env, { videoFactory = createSyntheticVideoSamples } = {}) {
   const config = loadConfig(rawEnv);
   const targetNonce = rawEnv.INCIDENT_TARGET_NONCE || randomBytes(16).toString('hex');
   const store = createIncidentStore(config.dataDir, config.testRoot);
@@ -74,6 +74,7 @@ export function createIncidentServer(rawEnv = process.env) {
   const manager = createIncidentManager(store, { defectMode: rawEnv.INCIDENT_TEST_DEFECT || null, nowMs, getDroneTelemetry: () => droneSource?.snapshot() ?? null });
   let ready = false;
   let boundPort = null;
+  let startup = null;
 
   function cleanupOwnedDir() {
     if (config.ownedTempDir) {
@@ -174,8 +175,7 @@ export function createIncidentServer(rawEnv = process.env) {
     return sendJson(res, 404, { error: 'not-found' });
   });
 
-  async function start() {
-    if (server.listening) return { host: config.host, port: boundPort };
+  async function startInternal() {
     try {
       assertSafeDataDir(config.dataDir, config.testRoot);
       mkdirSync(config.dataDir, { recursive: true });
@@ -188,25 +188,37 @@ export function createIncidentServer(rawEnv = process.env) {
           server.off('error', reject);
           const addr = server.address();
           boundPort = typeof addr === 'object' && addr ? addr.port : config.port;
-          ready = true;
           resolve();
         });
       });
-      if (config.syntheticVideoEnabled) syntheticVideos = await createSyntheticVideoSamples();
+      if (config.syntheticVideoEnabled) syntheticVideos = await videoFactory();
       if (config.syntheticDronesEnabled) {
         droneSource = createSyntheticDroneSource({ onUpdate: (snapshot) => manager.publishDroneTelemetry(snapshot) });
         droneSource.start();
       }
+      ready = true;
       return { host: config.host, port: boundPort };
     } catch (err) {
       ready = false;
+      try { await droneSource?.close(); } catch { /* Preserve original startup error. */ }
+      droneSource = null;
+      syntheticVideos = null;
+      if (server.listening) await new Promise((resolve) => server.close(() => resolve()));
       boundPort = null;
       cleanupOwnedDir();
       throw err;
     }
   }
 
+  async function start() {
+    if (startup) return startup;
+    if (ready) return { host: config.host, port: boundPort };
+    startup = startInternal();
+    try { return await startup; } finally { startup = null; }
+  }
+
   async function close() {
+    if (startup) { try { await startup; } catch { /* Failed startup performs its own cleanup. */ } }
     ready = false;
     manager.closeAllStreams();
     try {

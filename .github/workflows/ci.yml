@@ -20,10 +20,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 24
+      - name: Setup Node.js 25
         uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          node-version: "25"
 
       - name: Safety & secret hygiene check
         run: |
@@ -39,6 +39,18 @@ jobs:
             npm --prefix generator/runtime ci --no-audit --no-fund
           fi
           npx --prefix generator playwright install chromium --with-deps
+
+      - name: Install synthetic video encoder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Verify browser and synthetic video prerequisites
+        run: |
+          ffmpeg -version >/dev/null
+          ffmpeg -hide_banner -encoders 2>/dev/null | grep 'libx264' >/dev/null
+          ffmpeg -hide_banner -loglevel error -filter_threads 1 -f lavfi -i testsrc=size=160x90:rate=10 -t 1 -c:v libx264 -threads 1 -preset ultrafast -pix_fmt yuv420p -movflags frag_keyframe+empty_moov -f mp4 pipe:1 >/dev/null
+          node --input-type=module -e "import { chromium } from './generator/node_modules/playwright/index.mjs'; const browser = await chromium.launch({ headless: true }); await browser.close();"
 
       - name: Run shared-contracts tests
         run: npm --prefix shared-contracts test

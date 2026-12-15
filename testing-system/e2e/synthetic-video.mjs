@@ -18,7 +18,7 @@ export async function runSyntheticVideoProbe({ pwModuleUrl } = {}) {
     const videos = {};
     for (const [name, source] of [['moving', 'testsrc=size=160x90:rate=10'], ['static', 'color=c=blue:size=160x90:rate=10']]) {
       const file = join(dir, `${name}.mp4`);
-      const ff = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', source, '-t', '6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-y', file], { timeout: 15000, stdio: 'ignore', windowsHide: true });
+      const ff = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-filter_threads', '1', '-f', 'lavfi', '-i', source, '-t', '6', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-y', file], { timeout: 15000, stdio: 'ignore', windowsHide: true });
       if (ff.error || ff.status !== 0) return { status: 'BLOCKED', reason: 'synthetic-ffmpeg-unavailable' };
       videos[name] = readFileSync(file);
     }

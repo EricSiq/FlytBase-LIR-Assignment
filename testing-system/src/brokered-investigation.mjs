@@ -9,10 +9,17 @@ const WORKER = join(SRC, 'brokered-investigator-worker.mjs');
 const MAX_BYTES = 65536;
 const VERDICTS = new Set(['PASS', 'FAIL', 'INCONCLUSIVE', 'BLOCKED']);
 
+export function supportsNetworkRestriction(flags = process.allowedNodeEnvironmentFlags) {
+  return flags.has('--allow-net');
+}
+
 /** Brokered actual investigator loop. Same-user Node permissions are not OS isolation. */
 export function runBrokeredInvestigation({ runner, controller, runId, initialPrompt, allowedTools, canaries = [], maxSteps = 5, timeoutMs = 20000 } = {}) {
   const blocked = (reason) => ({ status: 'BLOCKED', verdict: 'BLOCKED', reason, modelCalls: 0, toolCalls: 0, toolNamesUsed: [], usedDeterministicCheck: false, usage: null, latencyMs: 0 });
   if (!runner || !controller || typeof runId !== 'string' || !Array.isArray(allowedTools) || !Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 20 || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) return Promise.resolve(blocked('invalid-broker-configuration'));
+  // Older permission models do not restrict sockets at all. Do not run the
+  // investigator under a misleadingly restricted configuration.
+  if (!supportsNetworkRestriction()) return Promise.resolve(blocked('node-network-permission-unavailable'));
   if (scanForLeakage(initialPrompt, canaries).leaked) return Promise.resolve(blocked('model-input-canary-detected'));
   const allowed = new Set(allowedTools);
   const observedRefs = new Set();

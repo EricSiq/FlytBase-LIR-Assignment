@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTelemetryAccumulator, createSyntheticDroneSource } from '../src/drone-source.mjs';
+import { createInitialViewState, renderParticipantView } from '../../incident-web/src/state.mjs';
 
 const event = { schemaVersion: 1, sourceId: 'source-1', sourceEpoch: 0, deviceId: 'drone-1', attribute: 'global_position', sequence: 2, sourceTsUtcMs: 1000, payload: { position: { latitude: 18, longitude: 73, height: 5 }, custom: 'preserved' } };
 
@@ -19,6 +20,15 @@ test('telemetry accumulator bounds input, isolates source and rejects stale repl
   state.disconnect();
   assert.equal(state.snapshot().status, 'disconnected');
   assert.equal(state.snapshot().devices[0].topics.global_position.observedAtUtcMs, 2000);
+});
+
+test('old source data remains stale across the service-to-view projection', () => {
+  const accumulator = createTelemetryAccumulator({ sourceId: 'source-1', nowMs: () => 20000 });
+  assert.equal(accumulator.ingest(event), true);
+  const view = { ...createInitialViewState(), joinStatus: 'joined', connectionStatus: 'connected', droneTelemetry: accumulator.snapshot() };
+  const html = renderParticipantView(view, 20100);
+  assert.match(html, /Selected: <strong>drone-1<\/strong>/);
+  assert.match(html, /Position: 18.00000, 73.00000; state stale/);
 });
 
 test('owned synthetic simulator emits identifiable local telemetry and stops cleanly', async () => {

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "runId": "case-1",
+  "status": "FINALIZED",
+  "invalidReasons": [],
+  "codeVersion": "slice-v1",
+  "policyVersion": "provisional-v1",
+  "configSummary": {
+    "provider": "groq",
+    "model": "openai/gpt-oss-120b"
+  },
+  "createdAt": "2026-12-15T13:49:51.217Z",
+  "finalizedAt": "2026-12-15T13:49:51.219Z",
+  "artifacts": [
+    {
+      "name": "ev-1.json",
+      "evidenceRef": "ev-1",
+      "sha256": "babbcebb23c2e5c8d05edd92ca47671c4d3b67e5738856652367667f14a36455",
+      "bytes": 244
+    },
+    {
+      "name": "model-result.json",
+      "evidenceRef": "model-result",
+      "sha256": "d78e22a50978b171d92214a2480eebe647d3aecefe052feca528b404e5666bba",
+      "bytes": 2000
+    }
+  ],
+  "findings": [
+    {
+      "findingId": "f-case-1",
+      "verdict": "PASS",
+      "requirementId": "FR-3.1",
+      "evidenceRefs": [
+        "ev-1"
+      ],
+      "findingSha256": "fab11164faf780c658dd79b336a4d473805254c37abfce922c8ca1a3ff2e5284"
+    }
+  ]
+}

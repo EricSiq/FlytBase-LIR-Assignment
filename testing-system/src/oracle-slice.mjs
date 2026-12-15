@@ -155,7 +155,7 @@ export function evaluateSliceOracleCase({
  */
 export function evaluateOlderPositionCase({
   findingId = 'f-older-position-1',
-  requirementId = 'FR-3.1',
+  requirementId = 'FR-2.2',
   scenarioId = 'older-position-overwrites-newer',
   runId = 'run-position-1',
   observedAtIso = new Date().toISOString(),

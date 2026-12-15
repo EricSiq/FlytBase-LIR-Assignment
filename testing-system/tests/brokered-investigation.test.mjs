@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runBrokeredInvestigation } from '../src/brokered-investigation.mjs';
+import { runBrokeredInvestigation, supportsNetworkRestriction } from '../src/brokered-investigation.mjs';
+
+test('network permission capability detection requires the allow-net flag', () => {
+  assert.equal(supportsNetworkRestriction(new Set()), false);
+  assert.equal(supportsNetworkRestriction(new Set(['--allow-net'])), true);
+});
 
 test('actual child investigation uses brokered observations and evidence', async () => {
   let calls = 0;

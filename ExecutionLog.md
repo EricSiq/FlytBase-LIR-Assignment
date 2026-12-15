@@ -626,3 +626,75 @@
 - Pair evaluations use cryptographically random case order; expected outcomes remain in the parent and follow the permutation for post-lock comparison. Both permutations were tested. This does not establish a blind boundary: same-user OS isolation and side channels remain open.
 - Optional synthetic video generation now uses asynchronous bounded ffmpeg processes; the player only polls while joined. The samples are prerecorded, not upstream-live. Existing negative/unsafe frame-counter validation and sanitized adapter diagnostic propagation were confirmed; a broker diagnostic regression was added.
 - Host tests: shared-contracts 6/6, incident-service 22/22, incident-web 13/13, testing-system 81/81, zero failures/skips. Chromium reconnect and video tests passed. Submission draft and DesignDoc_Submission.html/PDF updated; PDF has two letter pages and still requires human review. No provider call was made in this audit.
+
+
+## Telemetry freshness and CI prerequisite audit
+
+- The synthetic drone UI previously classified freshness using service receipt time alone, which could make buffered old source data appear live. It now uses source time and returns unknown for missing, future, or inconsistent source/service/viewer times; disconnect takes precedence. The source and service are local; the viewer clock and thresholds remain provisional and no measured clock-error bound is claimed.
+- Added a service-accumulator-to-view stale-data regression and UI clock-anomaly cases. Host results: incident-web 14/14; incident-service drone-source tests 4/4; synthetic drone/video Chromium tests 2/2.
+- CI now checks that Chromium can launch and ffmpeg with libx264 exists before running tests. GitHub Actions itself and Node 24 were not run during this local audit. The protected reference folder was not modified.
+
+
+## Repeatable demo and controlled-defect evidence
+
+- Added DEMO_RUNBOOK.md and a clean two-browser end-to-end check covering incident join, synthetic drone/video selection, offline marker and targeted-message catch-up, and recovery. Four fresh-instance runs passed (one initial and three repetitions). Marker creation is an authenticated API step.
+- Added the retained-evidence defect-demo runner. The fresh-instance healthy/defect cases returned marker PASS/FAIL and older participant position PASS/FAIL. Corrected participant position requirement attribution from FR-3.1 (drone simulator interface) to FR-2.2 (participant locations); older artifacts retain the former incorrect identifier. Evidence from the corrected run is in OS temp lir-defect-demo-xHnSwu.
+- Focused Chromium suite: 14 passed, zero failed/skipped. GitHub Actions result not checked: gh CLI is unavailable in this environment. No external model calls were made.
+
+
+## GPT-OSS presentation and offline fallback
+
+- Preserved the redacted synthetic gptoss-position-fixed-Ek9zoh model outputs and their original manifests in testing-system/fixtures/recorded-gptoss-position. recorded-model-demo.mjs verifies SHA-256 and byte counts, prints model tool usage/evidence and applies the current FR-2.2 deterministic oracle. The historical manifests still carry their incorrect FR-3.1 mapping; this pre-broker fixed-order recording is not a blind evaluation.
+- live-model-demo.mjs requires an explicit live-synthetic-groq flag, fixes the model to openai/gpt-oss-120b, sends built-in synthetic text fixtures only, and retains findings. An authorized run returned deterministic PASS/FAIL and model PASS/INCONCLUSIVE, with 9 model calls, 7 read-only tool calls and 8,533 total tokens. Artifacts: OS temp lir-live-gptoss-DrkI9k. Blind gate remains BLOCKED.
+- Tests: offline demo regressions 2/2 and full testing-system 84/84, including Chromium, zero skipped. No live comparison accuracy claim. GitHub Actions status remains unverified (gh unavailable; web Actions page inaccessible).
+
+
+## Clean-copy installation and submission review
+
+- Created a temporary archive of committed project paths plus current tracked and untracked changes, excluding the protected folder, local secrets and existing node_modules. Both generator lockfile installs succeeded. On Windows Node v25.9.0, shared-contracts 6/6, incident-service 23/23, incident-web 14/14, testing-system 84/84 and generator 50/50 passed, with no skips; Chromium was already installed on the host. This is an isolated source copy rather than a full Git clone.
+- Refreshed submission draft counts and corrected its synthetic-video panel description. Reviewed both rendered pages of the existing two-page submission PDF at 100 dpi; no visible clipping or overlap. Human review and the owner's narration remain outstanding. GitHub Actions result and Ubuntu/Node 24 remain unverified: GitHub CLI was unavailable and GitHub Actions/API endpoints were inaccessible to the web tool.
+
+
+## Wrong-feed regression and entry-point documentation
+
+- Added a real Chromium adversarial response case: a requested drone-1 synthetic video reports drone-2 identity. The player shows unavailable, retains no feed ID, and recovers on a subsequent valid selection. Focused two-participant test passed without skips. This tests the response identity check, not a real camera or an independent media source.
+- Updated root and testing-system READMEs to describe the actual implemented prototype, current demo commands, and open blind-isolation/operational limitations.
+- A read-only unauthenticated GitHub Actions API query returned HTTP 404; local browser access was unavailable. Actual remote CI status remains unverified; no changes were made to GitHub.
+
+
+## Startup and demo failure reporting
+
+- The service now keeps readiness false while optional video initializes, shares one in-progress startup between concurrent callers, and closes its listener and owned storage on a post-bind startup error. Focused lifecycle suite passed 25/25, including delayed readiness and injected failure cleanup. Readiness does not guarantee a live drone or upstream video; missing optional synthetic samples remain unavailable.
+- The live model demo reports model execution status and exits nonzero for provider/broker errors or failed deterministic fixture expectations. A valid INCONCLUSIVE model verdict is still a completed demonstration, not a detection. Focused model/Chromium tests passed 5/5 with no skips. Refreshed submission demo instructions to use the maintained commands and correctly distinguish retained browser findings from manifests. No provider calls were made in this check.
+
+
+## Actual GitHub Actions failure and local remediation
+
+- Read-only authenticated GitHub API inspection found run 49565876699 for a469bb5 failed in testing-system; generator tests were skipped. The failures were network permission denial assertion and synthetic video HTTP 503; a separate synthetic video probe skipped because FFmpeg generation failed. No remote changes were made.
+- The CI Node was 24.22.3. Reproduced locally: its permission mode returned ECONNREFUSED instead of denying an unpermitted socket, and --allow-net is not a supported flag in that runtime. Broker now blocks before spawn if that capability is missing; a real Node 24.22.3 invocation returned BLOCKED. This does not certify Node permission as OS-level isolation.
+- Updated workflow to Node 25 and explicit FFmpeg installation plus an actual libx264 preflight. Bounded FFmpeg filter/encoder threads in the service and independent probe to reduce resource pressure. Exact remote cause of the earlier FFmpeg generation failure remains unknown because stderr was suppressed. Local permission and Chromium video regressions passed 8/8; FFmpeg unit tests passed 2/2. The changed workflow has not been committed, pushed or run on GitHub; CI is not yet green.
+
+
+## Ubuntu focused CI reproduction
+
+- Created an isolated Ubuntu WSL source archive without protected files or secrets, installed both npm lockfiles and official Node 25.9.0 after SHA-256 verification. Linux network-permission, broker and model-demo tests passed 9/9; simulator/service and mocked video-generator tests passed 6/6. No Linux Chromium or system FFmpeg was available; the complete GitHub workflow remains unverified.
+- Complete affected Windows suites after the changes: incident-service 25/25 and testing-system 86/86, zero skips. No provider calls.
+
+
+## Ubuntu synthetic media generation
+
+- In a temporary Ubuntu WSL environment, installed official SHA-256-verified Node 25.9.0, both project lockfiles and the npm ffmpeg-static 5.2.0 user-space binary (FFmpeg 6.0 static). The workflow-equivalent libx264 preflight and actual createSyntheticVideoSamples() both succeeded, producing both samples. No system packages were changed. This does not establish behavior with the Ubuntu Actions FFmpeg package or exercise Chromium on Linux.
+
+
+## Browser point-marker authoring
+
+- Added an authenticated point-marker form with labeled manual WGS84 latitude/longitude, range validation, preserved draft/focus and a stable idempotency key on retry after an unconfirmed response. A new marker event is still authorized, validated and persisted by the existing service. Editing the draft creates a new request ID; the prototype does not provide a surveyed map or operational coordinate assurance.
+- Chromium demo test simulates a server-accepted marker whose response is lost, confirms the draft remains, retries with the same key and verifies only one marker, then checks the second browser receives it after reconnect. Incident-web 15/15 and testing-system 86/86 passed without skips on Windows. Updated DEMO_RUNBOOK.md to use the UI.
+
+
+## UI interaction, session and encoding audit fixes
+
+- Preserved focused input/select nodes during timer and telemetry updates while updating surrounding connection/freshness content. Restored normal rendering after focus leaves; tested focused dropdown and numeric input across updates and an offline transition. Freshness timer stops on closure or join reset.
+- Failed initial snapshot now clears the token and stream before retry; online cannot reopen a stream from an error state. Scoped acknowledgement in-flight state to incident, token and message; ignored late receipt confirmations for other sessions.
+- Converted state.mjs from mixed Windows-1252 to valid UTF-8, and reject nonnumeric/negative stationary timestamps before rendering. Removed duplicate video CSS and clarified video headings. Video timer was already started only while joined.
+- All five Windows suites passed with no skips: 6/6, 25/25, 16/16, 87/87, 50/50. Controlled defect demo produced expected PASS/FAIL pairs; historical offline model report verified hashes. GitHub Actions on updated changes is not yet verified.

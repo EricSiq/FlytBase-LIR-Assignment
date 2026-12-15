@@ -15,6 +15,25 @@ import {
   prioritizeAuthorizedMessages,
 } from '../src/state.mjs';
 
+test('marker form keeps escaped draft values and requires a joined participant', () => {
+  const view = { ...createInitialViewState(), markerDraft: { label: '<unsafe>', lat: '18.5', lon: '73.6' } };
+  const idle = renderParticipantView(view);
+  assert.match(idle, /name="label"[^>]*value="&lt;unsafe&gt;"[^>]*disabled/);
+  const joined = renderParticipantView({ ...view, joinStatus: 'joined' });
+  assert.match(joined, /name="lat"[^>]*min="-90"[^>]*max="90"/);
+  assert.match(joined, /name="lon"[^>]*min="-180"[^>]*max="180"/);
+  assert.match(joined, /role="status"/);
+});
+
+test('invalid stationary timestamp is never interpolated into markup', () => {
+  const view = { ...createInitialViewState(), joinStatus: 'joined', connectionStatus: 'connected',
+    participants: [{ participantId: 'part-1', name: 'Crew', lastPosition: { receivedAtUtcMs: 1000, stationarySinceUtcMs: '<img src=x onerror=alert(1)>' } }] };
+  const markup = renderParticipantView(view, 1200);
+  assert.doesNotMatch(markup, /<img|stationary-since-/);
+  view.participants[0].lastPosition.stationarySinceUtcMs = 1000;
+  assert.match(renderParticipantView(view, 1200), /stationary-since-1000/);
+});
+
 test('two-participant slice renders join disable state, shared markers, and reconnect convergence', async () => {
   const srv = createIncidentServer({});
   const { host, port } = await srv.start();
@@ -104,7 +123,7 @@ test('stale, disconnected, unavailable, and unknown items never appear live', ()
     joinStatus: 'joined',
     connectionStatus: 'connected',
     participants: [
-      { participantId: 'p-1', name: 'Stationary Live', lastPosition: { receivedAtUtcMs: t0, stationarySinceUtcMs: t0 - 600000 } },
+      { participantId: 'p-1', name: 'Stationary Live', lastPosition: { receivedAtUtcMs: t0, stationarySinceUtcMs: t0 - 60000 } },
       { participantId: 'p-2', name: 'Silent Stale', lastPosition: { receivedAtUtcMs: t0 - 20000 } },
     ],
     markers: [
@@ -207,6 +226,19 @@ test('synthetic drone selection aligns coordinate view and disconnected freshnes
   assert.match(connected, /Position: 3.00000, 4.00000; state live/);
   assert.match(renderParticipantView({ ...state, connectionStatus: 'disconnected' }, 1200), /Position: 3.00000, 4.00000; state disconnected/);
   assert.match(renderParticipantView({ ...state, droneTelemetry: { ...state.droneTelemetry, status: 'disconnected' } }, 1200), /Position: 3.00000, 4.00000; state disconnected/);
+});
+
+test('fresh receipt cannot make an old or clock-uncertain synthetic position live', () => {
+  const state = { ...createInitialViewState(), joinStatus: 'joined', connectionStatus: 'connected', selectedDroneId: 'drone-1',
+    droneTelemetry: { status: 'connected', devices: [{ deviceId: 'drone-1', topics: { global_position: {
+      sourceTsUtcMs: 1000, observedAtUtcMs: 20000, payload: { position: { latitude: 1, longitude: 2 } },
+    } } }] } };
+  assert.match(renderParticipantView(state, 20100), /Position: 1.00000, 2.00000; state stale/);
+  state.droneTelemetry.devices[0].topics.global_position.sourceTsUtcMs = 21000;
+  assert.match(renderParticipantView(state, 20100), /Position: 1.00000, 2.00000; state unknown/);
+  delete state.droneTelemetry.devices[0].topics.global_position.sourceTsUtcMs;
+  assert.match(renderParticipantView(state, 20100), /Position: 1.00000, 2.00000; state unknown/);
+  assert.match(renderParticipantView({ ...state, connectionStatus: 'disconnected' }, 20100), /Position: 1.00000, 2.00000; state disconnected/);
 });
 
 

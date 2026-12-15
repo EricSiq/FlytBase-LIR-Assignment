@@ -45,8 +45,19 @@ test('two participants see a selected synthetic drone and honest disconnect stat
     await pageB.locator('#synthetic-video').evaluate((video) => video.pause());
     await pageB.waitForSelector('#synthetic-video-panel[data-progress="paused"]', { timeout: 5000 });
     await pageB.locator('#synthetic-video').evaluate((video) => video.play());
+    // A response for drone-1 that claims drone-2 must never be displayed as drone-1.
+    const wrongFeed = async (route) => route.fulfill({ status: 200, headers: {
+      'content-type': 'video/mp4', 'content-length': '1', 'x-synthetic-drone-id': 'drone-2',
+    }, body: 'x' });
+    await pageB.route('**/synthetic-video/drone-1', wrongFeed);
     await pageB.selectOption('#drone-selection', 'drone-1');
     await pageB.waitForSelector('#map-panel[data-selected-entity-id="drone-1"]');
+    await pageB.waitForSelector('#synthetic-video-panel[data-progress="unavailable"]');
+    assert.equal(await pageB.locator('#synthetic-video-panel').getAttribute('data-feed-id'), null);
+    await pageB.unroute('**/synthetic-video/drone-1', wrongFeed);
+    await pageB.selectOption('#drone-selection', 'drone-2');
+    await pageB.waitForSelector('#synthetic-video-panel[data-feed-id="drone-2"]', { timeout: 8000 });
+    await pageB.selectOption('#drone-selection', 'drone-1');
     await pageB.waitForSelector('#synthetic-video-panel[data-feed-id="drone-1"]', { timeout: 8000 });
     await pageB.selectOption('#drone-selection', 'drone-2');
     await pageB.waitForSelector('#synthetic-video-panel[data-feed-id="drone-2"]', { timeout: 8000 });

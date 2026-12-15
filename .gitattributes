@@ -1,0 +1,2 @@
+# Historical evidence is hashed byte-for-byte in its original manifests.
+testing-system/fixtures/recorded-gptoss-position/**/*.json -text

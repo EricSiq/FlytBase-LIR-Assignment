@@ -7,6 +7,19 @@ import {
 export const computeItemFreshness = computeFreshnessState;
 export { MAP_CONTRACT_V1, PROVISIONAL_THRESHOLDS_MS };
 
+/** Synthetic source and service share a local wall clock; viewer clock is provisional. */
+export function computeSyntheticTopicFreshness(topic, connectionStatus, nowUtcMs) {
+  if (connectionStatus !== 'connected') return computeItemFreshness({ connectionStatus, nowUtcMs });
+  if (!topic) return { state: 'unavailable', reason: 'no-update-recorded' };
+  const { sourceTsUtcMs, observedAtUtcMs } = topic;
+  if (!Number.isSafeInteger(sourceTsUtcMs) || sourceTsUtcMs < 0
+    || !Number.isSafeInteger(observedAtUtcMs) || observedAtUtcMs < 0
+    || sourceTsUtcMs > observedAtUtcMs || observedAtUtcMs > nowUtcMs) {
+    return { state: 'unknown', reason: 'clock-or-timestamp-uncertain' };
+  }
+  return computeItemFreshness({ lastUpdateUtcMs: sourceTsUtcMs, connectionStatus, nowUtcMs });
+}
+
 function escapeHtml(str) {
   return String(str ?? '')
     .replaceAll('&', '&amp;')
@@ -30,6 +43,9 @@ export function createInitialViewState() {
     selectedDroneId: null,
     markers: [],
     messages: [],
+    markerDraft: { label: '', lat: '', lon: '', requestId: null },
+    markerSending: false,
+    markerStatus: '',
     messageDraft: { body: '', audience: 'all', urgency: 'normal' },
     messageSending: false,
     messageStatus: '',
@@ -156,7 +172,7 @@ export function renderIncidentBriefing(state, nowUtcMs) {
     <h3>Recent shared markers</h3><ul>${markerRows || '<li>No markers in this snapshot; this does not establish that the area is safe.</li>'}</ul>
     <p><a href="#marker-list">View all shared markers</a></p>
     <h3>Recent urgent messages</h3><ul>${urgentRows || '<li>No urgent messages in this authorized snapshot.</li>'}</ul>
-    <p><a href="#message-list">View all authorized messages</a> � <a href="#incident-history">Open incident timeline</a></p>
+    <p><a href="#message-list">View all authorized messages</a> · <a href="#incident-history">Open incident timeline</a></p>
   </section>`;
 }
 
@@ -172,8 +188,8 @@ export function renderParticipantView(state, nowUtcMs = Date.now()) {
       nowUtcMs,
       uncertainty: p.lastPosition?.uncertainty ?? null,
     });
-    const stationaryNote = p.lastPosition?.stationarySinceUtcMs && f.state === 'live'
-      ? ` <span class="badge-stationary">stationary-since-${p.lastPosition.stationarySinceUtcMs}</span>`
+    const stationaryNote = Number.isSafeInteger(p.lastPosition?.stationarySinceUtcMs) && p.lastPosition.stationarySinceUtcMs >= 0 && f.state === 'live'
+      ? ` <span class="badge-stationary">stationary-since-${escapeHtml(p.lastPosition.stationarySinceUtcMs)}</span>`
       : '';
     const uncertaintyNote = f.reason ? ` <span class="uncertainty">(${escapeHtml(f.reason)})</span>` : '';
     const pos = p.lastPosition;
@@ -213,7 +229,7 @@ export function renderParticipantView(state, nowUtcMs = Date.now()) {
   const position = positionTopic?.payload?.position;
   const sourceConnection = state.connectionStatus === 'connected' && fleet?.status === 'connected' ? 'connected' : 'disconnected';
   const topicState = (topic) => topic
-    ? computeItemFreshness({ lastUpdateUtcMs: topic.observedAtUtcMs, connectionStatus: sourceConnection, nowUtcMs }).state
+    ? computeSyntheticTopicFreshness(topic, sourceConnection, nowUtcMs).state
     : 'not yet observed';
   const droneOptions = `${missingSelectedDrone ? `<option value="${escapeHtml(state.selectedDroneId)}" selected disabled>Selected drone unavailable</option>` : ''}${drones.map((d) => `<option value="${escapeHtml(d.deviceId)}" ${d.deviceId === selectedDrone?.deviceId ? 'selected' : ''}>${escapeHtml(d.deviceId)}</option>`).join('')}`;
   const droneDetails = selectedDrone
@@ -319,10 +335,18 @@ export function renderParticipantView(state, nowUtcMs = Date.now()) {
       <h2>Simulated drones</h2>
       ${drones.length ? `<label>Select drone <select id="drone-selection" aria-label="Select drone">${droneOptions}</select></label>` : ''}
       ${droneDetails}
-      <p class="scope-note">Synthetic shared test fleet; source ${escapeHtml(fleet?.status ?? 'unavailable')}. Times and freshness are provisional; video is unavailable.</p>
+      <p class="scope-note">Synthetic shared test fleet; source ${escapeHtml(fleet?.status ?? 'unavailable')}. Freshness uses source time and assumes a shared local clock; thresholds are provisional. Real drone video is unavailable.</p>
     </section>
     <section class="lir-panel">
       <h2>Shared Markers</h2>
+      <form id="marker-form">
+        <label>Marker label <input name="label" maxlength="200" required value="${escapeHtml(state.markerDraft?.label ?? '')}" ${state.joinStatus !== 'joined' || state.markerSending ? 'disabled' : ''} /></label>
+        <label>Latitude <input name="lat" type="number" min="-90" max="90" step="any" required value="${escapeHtml(state.markerDraft?.lat ?? '')}" ${state.joinStatus !== 'joined' || state.markerSending ? 'disabled' : ''} /></label>
+        <label>Longitude <input name="lon" type="number" min="-180" max="180" step="any" required value="${escapeHtml(state.markerDraft?.lon ?? '')}" ${state.joinStatus !== 'joined' || state.markerSending ? 'disabled' : ''} /></label>
+        <button type="submit" ${state.joinStatus !== 'joined' || state.markerSending ? 'disabled' : ''}>${state.markerSending ? 'Sharing...' : 'Share marker'}</button>
+      </form>
+      <p id="marker-status" role="status">${escapeHtml(state.markerStatus ?? '')}</p>
+      <p class="scope-note">Point coordinates are entered manually in WGS84. Confirm location accuracy before sharing.</p>
       <ul id="marker-list">${markerItems || '<li>No shared markers</li>'}</ul>
     </section>
     <section class="lir-panel" aria-labelledby="messages-heading">
@@ -353,7 +377,7 @@ export function renderParticipantView(state, nowUtcMs = Date.now()) {
       <p class="scope-note">CRS: ${escapeHtml(MAP_CONTRACT_V1.coordinateSystem)} · Precision: ${escapeHtml(MAP_CONTRACT_V1.sourcePrecisionDecimals)} dp · Provisional tolerance: ${escapeHtml(MAP_CONTRACT_V1.provisionalToleranceDeg)} deg (unapproved) · Video feed (T2.6/T4.4): incomplete/unavailable.</p>
     </section>
     <section class="lir-panel" id="video-panel" aria-labelledby="video-heading" data-video-status="unavailable" data-feed-id="" data-decoded-frames="" data-frame-progress="unknown">
-      <h2 id="video-heading">Video Feed</h2>
+      <h2 id="video-heading">Live camera feed (unavailable)</h2>
       <p id="video-status-text">Real drone feed unavailable. A separate prerecorded synthetic sample may be shown below when enabled.</p>
       <p class="scope-note">A prerecorded sample is not a live feed; status badges or unchanged pixels cannot establish live or frozen video.</p>
     </section>
