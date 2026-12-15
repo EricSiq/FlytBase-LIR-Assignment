@@ -17,8 +17,11 @@ test('runProviderSmokeTest marks live calls BLOCKED without owner approval and m
   assert.equal(report.approvedForExternalCalls, false);
   assert.equal(report.results.length, 2);
   assert.equal(report.results[0].status, 'BLOCKED');
+  assert.equal(report.results[0].passedLocalValidation, false);
+  assert.equal(typeof report.results[0].timestamp, 'string');
   assert.equal(report.results[0].error, 'owner-approval-required-for-external-calls');
   assert.equal(report.results[1].status, 'BLOCKED');
+  assert.equal(report.results[1].passedLocalValidation, false);
   assert.equal(report.results[1].error, 'owner-approval-required-for-external-calls');
   assert.equal(JSON.stringify(report).includes('gem-secret'), false);
   assert.equal(JSON.stringify(report).includes('groq-secret'), false);
@@ -61,10 +64,13 @@ test('runProviderSmokeTest sends identical synthetic text with mocked fetch when
 
   assert.equal(report.results[0].provider, 'gemini');
   assert.equal(report.results[0].status, 'OK');
+  assert.equal(report.results[0].passedLocalValidation, true);
+  assert.equal(typeof report.results[0].timestamp, 'string');
   assert.deepEqual(report.results[0].usage, { promptTokens: 20, completionTokens: 15, totalTokens: 35 });
 
   assert.equal(report.results[1].provider, 'groq');
   assert.equal(report.results[1].status, 'OK');
+  assert.equal(report.results[1].passedLocalValidation, true);
   assert.deepEqual(report.results[1].usage, { promptTokens: 21, completionTokens: 16, totalTokens: 37 });
 
   const serialized = JSON.stringify(report);

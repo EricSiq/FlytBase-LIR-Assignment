@@ -2,6 +2,7 @@ import { redactValue } from './artifact-store.mjs';
 import { createGeminiAdapter } from './gemini-adapter.mjs';
 import { createGroqAdapter } from './groq-adapter.mjs';
 import { createModelRunner } from './model-adapter.mjs';
+import { loadLocalEnv } from './provider-config.mjs';
 
 export const SYNTHETIC_SMOKE_OBSERVATION = Object.freeze({
   runId: 'smoke-synthetic-1',
@@ -19,33 +20,38 @@ export const SYNTHETIC_SMOKE_OBSERVATION = Object.freeze({
 export async function runProviderSmokeTest({
   approvedForExternalCalls = false,
   env = process.env,
+  envPath = '.env',
   maxTokens = 128,
   timeoutMs = 10000,
   fetchImpl = fetch,
 } = {}) {
+  const effectiveEnv = envPath ? loadLocalEnv(envPath, env) : env;
   const cappedTokens = Math.min(Math.max(1, Number(maxTokens) || 128), 256);
   const promptPayload = redactValue({ ...SYNTHETIC_SMOKE_OBSERVATION });
 
   const specs = [
     {
       provider: 'gemini',
-      makeAdapter: () => createGeminiAdapter({ env, maxOutputTokens: cappedTokens, timeoutMs, fetchImpl }),
+      makeAdapter: () => createGeminiAdapter({ env: effectiveEnv, maxOutputTokens: cappedTokens, timeoutMs, fetchImpl }),
     },
     {
       provider: 'groq',
-      makeAdapter: () => createGroqAdapter({ env, maxCompletionTokens: cappedTokens, timeoutMs, fetchImpl }),
+      makeAdapter: () => createGroqAdapter({ env: effectiveEnv, maxCompletionTokens: cappedTokens, timeoutMs, fetchImpl }),
     },
   ];
 
   const results = [];
   for (const spec of specs) {
+    const timestamp = new Date().toISOString();
     if (approvedForExternalCalls !== true) {
       results.push({
         provider: spec.provider,
         model: spec.provider === 'gemini' ? 'gemini-3.8-flash' : 'qwen/qwen3.8-27b',
+        timestamp,
         status: 'BLOCKED',
         elapsedMs: 0,
         usage: null,
+        passedLocalValidation: false,
         sanitizedResult: null,
         error: 'owner-approval-required-for-external-calls',
       });
@@ -62,9 +68,11 @@ export async function runProviderSmokeTest({
     results.push(redactValue({
       provider: adapter.provider,
       model: adapter.model,
+      timestamp,
       status: out.status,
       elapsedMs,
       usage: trace?.usage ?? null,
+      passedLocalValidation: out.status === 'OK',
       sanitizedResult: out.response ?? null,
       error: out.reason ?? trace?.detail ?? null,
     }));

@@ -1,5 +1,10 @@
 # Execution and Verification Log
 
+## 2026-12-15 — Independent model-workflow review
+
+- Fixed model-directed loop accepting PASS/FAIL with evidence references not returned by a successful tool; added a regression case. `npm test` in `testing-system`: 42 passed, 0 failed, 0 skipped; provider calls were mocked.
+- Blind evaluation remains BLOCKED: the worker uses the same OS identity and cannot enforce filesystem/network isolation; fixture aliases reveal ordering and are not a security boundary. The killable process test does not establish termination of descendant processes or remote side effects. No external model call was made or approved during this review. Real model-directed provider integration and browser evidence remain unverified.
+
 ## 2026-12-15 — Provider integration independent review
 
 - Reviewed Gemini, Groq, configuration and fixture investigation code. Removed an explicit defect-bearing case ID from the model prompt, rejected already-cancelled requests, and rejected nonterminal/truncated provider outputs. This does not establish blindness: fixture run/evidence IDs still reveal case labels and the separate-process boundary is absent.
@@ -216,3 +221,9 @@
 | `2026-12-15T17:25:35.4459690+05:30` | `testing-system` | `npm test` | `0` | **41/41 passed** (`355.5367 ms`) | Self-reported; orchestrator review pending | Covers artifact store, slice oracle, scoped controller + `SIGKILL` process boundary, Gemini/Groq mocked adapters, smoke gate, model-directed loop, and canary/separate-process blindness checks. |
 | `2026-12-15T17:25:38+05:30` | root | `node -e "...runTwoBrowserSlice(...)"` | `0` | **BLOCKED** (`chromium-executable-missing`) | Self-reported | `C:\Users\erics\AppData\Local\Temp\testing-system-slice-1797335738680\finding.json`. |
 | `2026-12-15T17:25:38+05:30` | root | `node -e "...runProviderSmokeTest()"` | `0` | **BLOCKED** (`owner-approval-required-for-external-calls`) | Self-reported | Both `gemini` (`gemini-3.8-flash`) and `groq` (`qwen/qwen3.8-27b`) marked `BLOCKED`; zero external calls. |
+
+### Provider Smoke Run (`2026-12-15T17:30:08.5441670+05:30`)
+- `cd testing-system; npm test` → exit `0`, **42/42 passed**, 0 failed, 0 skipped (`340.5699 ms`).
+- `runProviderSmokeTest()` (`.env` loaded via `loadLocalEnv`, `maxTokens: 128`, `maxCallsPerProvider: 1`, no external calls):
+  - `gemini` (`gemini-3.8-flash`): `timestamp: 2026-12-15T12:00:09.351Z`, `status: BLOCKED`, `elapsedMs: 0`, `usage: null`, `passedLocalValidation: false`, `error: owner-approval-required-for-external-calls`.
+  - `groq` (`qwen/qwen3.8-27b`): `timestamp: 2026-12-15T12:00:09.352Z`, `status: BLOCKED`, `elapsedMs: 0`, `usage: null`, `passedLocalValidation: false`, `error: owner-approval-required-for-external-calls`.
