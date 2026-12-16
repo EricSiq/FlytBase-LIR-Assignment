@@ -100,7 +100,26 @@ test('auditDerivativeLineage flags cross-split families, hash mismatches, and mi
       { runId: 'r1', split: 'train', seed: 42, labelsFile: 'r1.ndjson', labelsSha256: sha },
       { runId: 'r2', split: 'test', seed: 42, labelsFile: 'r2.ndjson', labelsSha256: sha },
     ] }));
-    assert.ok(auditDerivativeLineage(dir).failures.includes('duplicate-seed:42'));
+    assert.ok(auditDerivativeLineage(dir).failures.includes('cross-split-seed:42'));
+    const evalBytes = Buffer.from(JSON.stringify({ records: [{ runId: 'r1', seed: 77 }, { runId: 'r2', seed: 77 }] }), 'utf8');
+    writeFileSync(join(dir, 'evaluation-private.json'), evalBytes);
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+      evaluationMetadataSha256: createHash('sha256').update(evalBytes).digest('hex'),
+      runs: [{ runId: 'r1', split: 'train', labelsFile: 'r1.ndjson', labelsSha256: sha }, { runId: 'r2', split: 'test', labelsFile: 'r2.ndjson', labelsSha256: sha }],
+    }));
+    const dupEval = auditDerivativeLineage(dir);
+    assert.equal(dupEval.evaluationMetadataCheck, 'verified');
+    assert.ok(dupEval.failures.includes('cross-split-seed:77'));
+    assert.equal(dupEval.evaluationSeedCoverage, 2);
+    const sameRecordBytes = Buffer.from(JSON.stringify({ records: [{ runId: 'r1', seed: 77 }] }), 'utf8');
+    writeFileSync(join(dir, 'evaluation-private.json'), sameRecordBytes);
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ evaluationMetadataSha256: createHash('sha256').update(sameRecordBytes).digest('hex'), runs: [
+      { runId: 'r1', split: 'train', seed: 77, labelsFile: 'r1.ndjson', labelsSha256: sha },
+      { runId: 'r2', split: 'test', seed: 88, labelsFile: 'r2.ndjson', labelsSha256: sha },
+    ] }));
+    const partial = auditDerivativeLineage(dir);
+    assert.equal(partial.failures.length, 0);
+    assert.ok(partial.inconclusives.includes('incomplete-evaluation-run-coverage:1/2'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

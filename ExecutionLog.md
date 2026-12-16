@@ -822,3 +822,116 @@ Post-change host testing-system suite: 92 passed, 0 failed/skipped; no hosted mo
 - Removed the purported blinded sample because original IDs/order could leak split metadata; review sample remains BLOCKED. Nested forbidden fields, unsafe label paths, duplicate/malformed runs and missing/invalid windows are now handled; a clean key scan remains INCONCLUSIVE without independent participant-scope and leakage validation. The tool does not independently establish lineage, clock bounds, human review or a blind boundary.
 - Read-only current derivative audit: 216 runs, 0 recorded scenario families, no detected label hash failures, verdict INCONCLUSIVE. No dataset files were modified.
 - Host generator suite: 54/54 passed, zero failed/skipped; focused P2 tests 3/3 passed after the final regression addition.
+
+
+## 2026-12-16T05:25+05:30 — P2 continuation: deep checksum/seed audit, `triage-label.v1`, allowlisted `review-projection` & `T5.3` status
+
+- **Environment & isolation check:** Windows, Node `v25.9.0`, Docker daemon unavailable (`docker info` exited `1`); `flytbase-ahc-swe-qa-hackathon/` and all existing datasets preserved untouched.
+- **Read-only lineage & checksum audit ([generator/src/p2-lineage-audit.mjs](generator/src/p2-lineage-audit.mjs)):**
+  - Extended `auditDerivativeLineage` to verify `manifest.sources[]`, `evaluation-private.json` digest + cross-split seed uniqueness, and `manifest.codeHashes` on disk.
+  - `cd generator; node src/p2-lineage-audit.mjs output/campaign-42-v4-19bfd497-42a9-49b4-9665-02c1502a0a08` → exit `2`, `verdict: "INCONCLUSIVE"`, `totalRuns: 216`, `runsWithScenarioFamily: 0/216`, `sourceChecks: { verified: 4, mismatched: [], missing: [] }`, `evaluationMetadataCheck: "verified"`, `codeHashChecks: { verified: 5, drifted: [], missing: [] }`, `failures: []`, `reviewSampleStatus: "BLOCKED-unverified-blind-boundary"`.
+- **Contracts & allowlisted review projection:**
+  - Added [shared-contracts/schemas/triage-label.v1.schema.json](shared-contracts/schemas/triage-label.v1.schema.json), [shared-contracts/src/triage-label.mjs](shared-contracts/src/triage-label.mjs), and [shared-contracts/tests/p2-triage-label.test.mjs](shared-contracts/tests/p2-triage-label.test.mjs).
+  - Added [testing-system/src/review-projection.mjs](testing-system/src/review-projection.mjs) (`projectForReview`, `scanCaseVariedCanaries`) and [testing-system/tests/p2-review-projection.test.mjs](testing-system/tests/p2-review-projection.test.mjs), emitting `status: "unverified-research-fixture"` and `boundaryStatus: "BLOCKED"`.
+  - Updated [P2_DATASET_AUDIT_AND_LABEL_CONTRACT.md](P2_DATASET_AUDIT_AND_LABEL_CONTRACT.md).
+- **Verified suites:**
+  - `cd shared-contracts; npm test` → exit `0`, **19/19 passed** (`138.34 ms`).
+  - `cd generator; npm test` → exit `0`, **54/54 passed** (`23692.76 ms`).
+  - `cd testing-system; npm test` → exit `0`, **101/101 passed** (`22652.80 ms`).
+- **Gate status:** `T7.3` / `v4` dataset release remains **`INCONCLUSIVE` / NOT APPROVED**; `T5.3`/`T5.5` OS-enforced blind boundary remains **`BLOCKED`**; named Data Owner, Model Owner, and Independent Reviewer remain open; P3 has not been started.
+
+
+## P2 continuation audit and fixes — 16 December 2026
+
+- Reconciled run/evaluation seeds, verified evaluation coverage, detected missing/drifted provenance, and confined audit reads. Tightened triage schema/validator and safe feature counters. Review fixture preserves unknown counts and equal-time arrival order and explicitly marks scope unverified; the alias map remains evaluator-only and is returned in the same result object.
+- Current derivative: 216 runs, 216 evaluation seeds, 0 recorded families, 4 source hash pairs and 5 code hashes match, INCONCLUSIVE (exit 2). Hashes are local integrity checks, not independent provenance. Python schema differential: 99 cases; focused P2: 10 tests, zero failures. No dataset writes or hosted model calls.
+- Host suites: shared-contracts 19/19, generator 54/54, testing-system 102/102 passed with no skips. The generator focused test was rerun after its final regression addition.
+
+
+## V5 isolated synthetic collection pilot — 16 December 2026
+
+- User accepted data-owner role and budget of three cases, one worker, five minutes. Added frozen V5_SYNTHETIC_PILOT_PLAN.md and a fresh-service-only loopback pilot with nonce checks and bounded execution; no existing demo target accepted. Fixed Unicode byte-length handling in target nonce comparison.
+- Pilot in OS temp `lir-v5-pilot-UJ95hb`: 13.46s, healthy PASS, injected missing-marker FAIL, controlled omission INCONCLUSIVE; captured 15 files/~411 KB. Non-blind, clock bound unknown, no independently observed simulator telemetry or human labels. A local unprotected hash inventory was created post-run; full execution source state was not captured. Launcher received code-hash/inventory enhancements after the three-case run and was not rerun.
+- Host target-guard tests 7/7 and testing-system suite 104/104 passed, zero skips. No model training, hosted calls, dataset release or blind-evaluation claim. Independent isolation, review, timing and release gates remain open.
+
+---
+
+### Controlled v5 Synthetic Pilot Execution & Verification (2026-12-16)
+- **Pilot Plan & Output**: Frozen in `V5_SYNTHETIC_PILOT_PLAN.md`; executed `node testing-system/e2e/v5-pilot.mjs` (`9367 ms`) → `C:\Users\erics\AppData\Local\Temp\lir-v5-pilot-7a7uNw` (`pilotId: pilot-55cde3e5b3cbaaff`, `status: unreviewed-research-only`, `blindBoundary: BLOCKED`, `clockBound: unknown`).
+- **Artifacts & Local Integrity**: 15 files (`plan.json`, `summary.json`, `integrity.json`, plus per-case `browser-a.png`, `browser-b.png`, `evidence.json`, `finding.json`, and `missing-evidence/omitted-evidence-finding.json`); `integrity.json` verified 15/15 SHA-256 matches (local unprotected hashes, not authenticated custody).
+- **Case Outcomes**:
+  - `healthy` (`marker-reconnect-healthy-v1`): expected `PASS`, observed `PASS` (`targetGuard: passed`, `evidenceCaptured: true`).
+  - `missing-marker` (`marker-reconnect-suppression-v1`): expected `FAIL`, observed `FAIL` (`targetGuard: passed`, `evidenceCaptured: true`).
+  - `missing-evidence` (`marker-reconnect-missing-evidence-v1`): expected `INCONCLUSIVE`, observed `INCONCLUSIVE` (omitted browser B evidence; underlying live capture `PASS`, `targetGuard: passed`, `evidenceCaptured: true`).
+- **Regression & Package Suites**:
+  - Added unsafe `outDir` path confinement test in `testing-system/tests/v5-pilot-guard.test.mjs`.
+  - `cd shared-contracts; npm test` → exit `0`, **19/19 passed** (`170.15 ms`).
+  - `cd generator; npm test` → exit `0`, **54/54 passed** (`33533.13 ms`).
+  - `cd testing-system; npm test` → exit `0`, **105/105 passed** (`19973.79 ms`, 0 failed, 0 skipped).
+- **Environment & Gate Status**: `Node v25.9.0`, `npm 11.12.1`, `FFmpeg 8.1.1`, `docker info` exit `1` (Docker Linux engine pipe unavailable). Target safety (`target-guard.mjs`) passed; `T5.3`/`T5.5` blind boundary remains **BLOCKED**; `v4` remains **INCONCLUSIVE** and unapproved for training; `v5` remains **unreviewed-research-only** pending independent human adjudication, measured cross-clock bounds, named governance roles, and dataset release approval. Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+
+
+## V5 rerun audit and guard corrections — 16 December 2026
+
+- Re-read the retained rerun: all 15 listed file hashes and byte counts matched (16 files total including integrity.json). Service/browser marker observations and controlled omission support the reported PASS/FAIL/INCONCLUSIVE outcomes. Hashes are local and unprotected; this is non-blind, unreviewed research. User already accepted the synthetic pilot data-owner role.
+- Fixed pilot exit validation so a matching verdict cannot pass without captured evidence and target guard, missing-evidence also requires its underlying capture to pass, and a final monitored budget overrun causes failure. Added pure validation regression cases. The corrected launcher has not been rerun as a full pilot; the prior rerun predates these changes.
+- Testing-system host suite 106/106 passed, zero skipped. Existing v4 and all dataset artifacts were not modified. Blind isolation, independent reviewer/model owner, clock bounds and release approval remain open.
+
+---
+
+### V5 Pilot Continuation & Docker Investigator Isolation Check (2026-12-16)
+- **Launcher Audit & Fix:** Audited `testing-system/e2e/v5-pilot.mjs` and `v5-pilot-case.mjs`; replaced stdout-overflow `child.kill()` with `stop('output-overflow')` (process-tree kill) and added stdin `error` guard, plus path-traversal regression in `testing-system/tests/v5-pilot-guard.test.mjs`.
+- **Corrected Pilot Execution:** `node testing-system/e2e/v5-pilot.mjs` → exit `0` (`9375 ms`, `budgetExceeded: false`, `nodeVersion: v25.9.0`), output `C:\Users\erics\AppData\Local\Temp\lir-v5-pilot-BsvMoG` (`pilot-ce892a8858e3ceef`, `status: unreviewed-research-only`, `blindBoundary: BLOCKED`, `clockBound: unknown`).
+  - `16` total files (`15` listed in `integrity.json`), `0` SHA-256 or byte-count mismatches (`Local unprotected hashes; not authenticated provenance`). `plan.json` captured `codeHashes` across 10 files.
+  - Independently inspected `healthy/evidence.json` (`evt-cca2820f0157`, `latestSeq: 4`, both browsers `live`, `reconnected: true`, `staleDisplayedAsLive: false` → `PASS`), `missing-marker/evidence.json` (`evt-c04a64381ff4`, Browser A visible, Browser B missing → `FAIL`), `missing-evidence/omitted-evidence-finding.json` (`INCONCLUSIVE`, underlying capture `PASS`).
+- **Docker Boundary Assessment (`T5.3`/`T5.5`):** Docker Engine `29.7.2 linux x86_64` available; pulled `node:22-alpine` (`sha256:c6834eda...`). Added `runDockerIsolatedInvestigator` in `testing-system/src/blind-boundary.mjs` and `testing-system/tests/docker-isolation.test.mjs` (`--user 10001:10001`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--network=none`, zero host mounts/credentials). Verified pre-spawn rejection of direct/nested/case-varied/base64/hex/URL-encoded canaries, `evaluatorAliasMap`, and cross-run IDs, and in-container `uid=10001`, `gid=10001`, `hasSecretEnv=false`, `rootfsWriteBlocked=true`, `hostWorkspaceVisible=false`, `networkBlocked=true`. `T5.3`/`T5.5` remain **BLOCKED** (`boundary-claims-not-independently-verified`) pending independent review of residual side channels.
+- **Verified Suites (0 failures, 0 skips):**
+  - `cd shared-contracts; npm test` → exit `0`, **19/19 passed** (`136.19 ms`).
+  - `cd generator; npm test` → exit `0`, **54/54 passed** (`23356.45 ms`).
+  - `cd testing-system; node --test tests/docker-isolation.test.mjs` → exit `0`, **2/2 passed** (`652.01 ms`).
+  - `cd testing-system; npm test` → exit `0`, **108/108 passed** (`20550.31 ms`).
+- **Open Gates:** `T5.3`/`T5.5` blind boundary (`BLOCKED`), `v4` training/release (`INCONCLUSIVE`), `v5` (`unreviewed-research-only`, `clockBound: unknown`), unassigned Model Owner and Independent Reviewers. Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+
+---
+
+### Bounded `v5` Research Increment: Docker Brokered Investigation, Source-to-Browser Correlation & Adjudication Packet (2026-12-16)
+- **Implemented Changes:**
+  - `testing-system/src/docker-brokered-investigation.mjs`: Added `runDockerBrokeredInvestigation()` exercising real multi-step model/tool NDJSON traffic inside a hardened `node:22-alpine` container (`--user 10001:10001`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--network=none`, `--tmpfs /tmp:rw,noexec,nosuid,size=16m`, `--memory=128m --cpus=0.5 --pids-limit=32`, zero host mounts/credentials) with `projectForReview()` projection delivery, `createScopedController()` tool invocation, `observedRefs` enforcement, `maxMessageBytes` framing limits, and `docker rm -f` cleanup on timeout/abort. Keeps `T5.3`/`T5.5` `blindEvaluationStatus: 'BLOCKED'` (`boundary-claims-not-independently-verified`).
+  - `testing-system/src/v5-evidence-correlation.mjs`: Added `correlateSourceServiceBrowserEvidence()` correlating source (`sourceAttemptId`, `sourceSeq`, `sourceMonotonicMs`), service (`incidentId`, `incidentSeq`, `receivedAtUtcMs`), and browser (`participantAliasId`, `observedSeq`, `browserMonotonicMs`) by `eventId`, keeping clock domains distinct (`timingStatus: 'unknown'` unless measured) and reporting missing, duplicate, out-of-order, and incomplete observations.
+  - `testing-system/src/v5-adjudication-packet.mjs`: Added `buildAdjudicationPacket()` and `adjudicateDisagreement()`, separating `evaluatorAliasMap` into `evaluatorPrivate`, rejecting forbidden fault metadata in reviewer inputs, attaching the `triage-label.v1` rubric, and keeping missing evidence or reviewer disagreements `unknown`.
+  - Added tests: `testing-system/tests/docker-brokered-investigation.test.mjs`, `testing-system/tests/v5-correlation-and-adjudication.test.mjs`.
+- **Verified Suites (0 failures, 0 skips):**
+  - `cd shared-contracts; npm test` → exit `0`, **19/19 passed** (`119.89 ms`).
+  - `cd generator; npm test` → exit `0`, **54/54 passed** (`23940.22 ms`).
+  - `cd testing-system; npm test` → exit `0`, **115/115 passed** (`20113.38 ms`).
+- **Remaining Open Gates & Required Evidence:**
+  - **Investigator/Evaluator Isolation (`T5.3`/`T5.5` — `BLOCKED`):** Passing Docker brokered and canary tests demonstrate container/broker controls, not complete isolation; requires independent security review of the deployed boundary and residual side channels.
+  - **Lineage & Clock Bounds (`INCONCLUSIVE`):** `v4` remains unapproved for training; `v5` remains `unreviewed-research-only` (`clockBound: unknown`). Requires pre-frozen `scenarioFamily`/`split` campaign lineage (excluding `pilot-only-not-train-validation-or-test`) and measured cross-clock bounds or explicit `unknown` handling.
+  - **Human Adjudication & Governance (`OPEN`):** User accepted synthetic-pilot **Data Owner**; **Model Owner** and **Independent Reviewers** remain unassigned. Requires independent human two-reviewer adjudication (`triage-label.v1`) and named Model Owner + Reviewer release approval.
+- **Limitations & Boundaries:** Synthetic data only; no hosted model calls, no `v4` training, no P3 start, no dataset release. Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+# Docker probe audit correction
+
+The earlier Docker test passed `events` instead of the required `records` to `projectForReview()`, so its container received an empty object. The corrected test asserts successful projection and receipt of `records`. The minimal probe is not an investigator/broker integration or proof of a blind boundary. The probe now rejects malformed, cyclic and oversized inputs, bounds output, avoids implicit image pulls, and attempts named-container cleanup on timeout/overflow. Launcher termination is guarded against repeated stop calls and bounds Windows taskkill. The user is the synthetic pilot data owner; model owner and independent reviewers remain unassigned. T5.3/T5.5 remain BLOCKED and v4 remains unapproved for training.
+
+### Audit of v5 broker, correlation, and adjudication increment
+
+The broker fixture uses an embedded container worker and a mocked host runner; it is not the production investigator or independent evidence of a blind boundary. Hardened its input projection and size checks, bounded stderr and cleanup, disabled implicit image pulls, and removed raw Docker error exposure. Correlation now distinguishes browser participants, exposes whether expected coverage was specified, validates timestamps, and describes supplied clock bounds as reported rather than independently verified. Adjudication now defaults to unknown without explicitly supplied complete evidence and distinct, schema-valid reviewer records bound to one scope and observed evidence references. Caller assertions do not establish reviewer independence, evidence completeness, or clock validity. Reviewer packets reject extra projection keys. T5.3/T5.5 remain BLOCKED; v4 is not approved for training. The user remains the synthetic-pilot data owner; model owner and independent reviewers remain unassigned.
+
+Verification: testing-system `npm test` passed 116/116 with Docker access; shared-contracts `npm test` passed 19/19. Focused broker/correlation/adjudication tests passed 7/7. No pilot rerun or hosted model calls were made.
+
+---
+
+### V5 Campaign Spec, Human Review Package & Strengthened Boundary/Correlation Tests (2026-12-16)
+- **Docker Broker vs. Production Path Audit:** `testing-system/src/docker-brokered-investigation.mjs` exercises `projectForReview()` allowlisted projections, `createScopedController()` run/participant/evidence authorization, `scanCaseVariedCanaries()` canary scanning, and `observedRefs` enforcement on `PASS`/`FAIL`. Inside the container, `CONTAINER_BROKER_WORKER` substitutes for `brokered-investigator-worker.mjs` + `runModelDirectedLoop()` (since `testing-system/src/` is not mounted to avoid exposing oracle/defect code), and tests use a mocked host `runner` (no hosted model calls).
+- **Strengthened Boundary, Correlation & Adjudication Tests:**
+  - `testing-system/tests/docker-brokered-investigation.test.mjs`: Added failure tests for disallowed tool (`tool-not-permitted-for-model`), tool-output canary (`tool-output-canary-detected`), and unobserved `evidenceRefs` on `PASS` (`invalid-investigator-result`), alongside container UID/rootfs/network/mount probes, timeout cleanup, and framing limits.
+  - `testing-system/tests/v5-correlation-and-adjudication.test.mjs`: Added regression tests for malformed negative timestamps (`incompleteObservations`), non-independent `reviewStatus: 'agent-reviewed'`, and `review-scope-mismatch`.
+- **Prepared Design & Review Artifacts (No New Campaign Run):**
+  - `V5_CAMPAIGN_SPEC.md`: Frozen `triage-label.v1` task, pre-execution `scenarioFamily` and non-overlapping `split` rules, permanent exclusion of `pilot-only-not-train-validation-or-test`, source-to-browser correlation, distinct clock domains, `target-guard.mjs` controls, and fail-closed stop conditions (existing 3-case/1-worker/5-minute pilot budget unchanged).
+  - `V5_HUMAN_REVIEW_PACKAGE.md`: Evaluator-side human adjudication checklist keeping `evaluatorAliasMap` and fault metadata in `evaluatorPrivate`, recording Data Owner = user, Model Owner = UNASSIGNED, Independent Reviewers = UNASSIGNED.
+- **Verified Suites (0 failures, 0 skips):**
+  - `cd testing-system; node --test tests/docker-brokered-investigation.test.mjs tests/v5-correlation-and-adjudication.test.mjs` → exit `0`, **8/8 passed** (`3504.48 ms`).
+  - `cd shared-contracts; npm test` → exit `0`, **19/19 passed** (`152.10 ms`).
+  - `cd generator; npm test` → exit `0`, **54/54 passed** (`25117.41 ms`).
+  - `cd testing-system; npm test` → exit `0`, **117/117 passed** (`21810.71 ms`, Docker daemon active).
+- **Open Gates:** `T5.3`/`T5.5` blind boundary (`BLOCKED` pending independent review of deployed boundary + residual side channels), `v4` training/release (`INCONCLUSIVE`), `v5` (`unreviewed-research-only`, `clockBound: unknown`), Model Owner & Independent Reviewers (`UNASSIGNED`). Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.

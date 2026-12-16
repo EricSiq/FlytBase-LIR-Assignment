@@ -1,7 +1,9 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { redactValue } from './artifact-store.mjs';
+import { scanCaseVariedCanaries } from './review-projection.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WORKER_PATH = join(HERE, 'investigator-worker.mjs');
@@ -172,4 +174,139 @@ export function verifyDeployedBoundaryIsolation({
     distinctOsUid: Boolean(distinctOsUid),
     containerIsolated: Boolean(containerIsolated),
   };
+}
+
+const FORBIDDEN_EVAL_KEYS = new Set(['evaluatorAliasMap', 'faultKind', 'faultSchedule', 'injectorId', 'scenarioActions', 'split']);
+
+function findBoundaryViolations(value, expectedRunId) {
+  const issues = [];
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { node.forEach(visit); return; }
+    for (const [k, v] of Object.entries(node)) {
+      if (FORBIDDEN_EVAL_KEYS.has(k)) issues.push(`forbidden-key:${k}`);
+      if (k === 'runId' && expectedRunId && typeof v === 'string' && v !== expectedRunId) issues.push('cross-run-mismatch');
+      visit(v);
+    }
+  };
+  visit(value);
+  return issues;
+}
+
+const CONTAINER_PROBE_SCRIPT = `
+const fs = require('node:fs');
+const net = require('node:net');
+const input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
+let rootfsWriteBlocked = false;
+try { fs.writeFileSync('/rootfs-probe', 'x'); } catch { rootfsWriteBlocked = true; }
+const hostWorkspaceVisible = fs.existsSync('C:/Users') || fs.existsSync('/workspace') || fs.existsSync('/flytbase-ahc-swe-qa-hackathon');
+const hasSecretEnv = Boolean(process.env.GEMINI_API_KEY || process.env.GROQ_API || process.env.GROQ_API_KEY);
+const sock = net.connect({ host: '1.1.1.1', port: 443, timeout: 1000 });
+let finished = false;
+const finish = (networkBlocked) => {
+  if (finished) return;
+  finished = true;
+  process.stdout.write(JSON.stringify({
+    uid: process.getuid ? process.getuid() : null,
+    gid: process.getgid ? process.getgid() : null,
+    hasSecretEnv,
+    rootfsWriteBlocked,
+    hostWorkspaceVisible,
+    networkBlocked,
+    receivedKeys: Object.keys(input),
+  }));
+};
+sock.once('error', () => finish(true));
+sock.once('connect', () => { sock.destroy(); finish(false); });
+sock.once('timeout', () => { sock.destroy(); finish(true); });
+`;
+
+/**
+ * Runs a minimal Docker configuration probe, not the actual investigator or broker.
+ * Individual observations do not establish an isolation boundary.
+ * Always keeps T5.3/T5.5 blindEvaluationStatus BLOCKED pending independent review.
+ */
+export function runDockerIsolatedInvestigator(blindedInput, {
+  image = 'node:22-alpine',
+  canaries = [],
+  expectedRunId = null,
+  timeoutMs = 15000,
+} = {}) {
+  let inputJson;
+  try {
+    if (!blindedInput || typeof blindedInput !== 'object' || Array.isArray(blindedInput)) throw new Error('invalid input');
+    inputJson = JSON.stringify(blindedInput);
+    if (typeof inputJson !== 'string') throw new Error('invalid input');
+    if (Buffer.byteLength(inputJson) > 65536) {
+      return Promise.resolve({ blindEvaluationStatus: 'BLOCKED', reason: 'input-too-large', containerProbe: null });
+    }
+    // Inspect the exact JSON passed to the container, not getters or toJSON results twice.
+    blindedInput = JSON.parse(inputJson);
+    if (!blindedInput || typeof blindedInput !== 'object' || Array.isArray(blindedInput)) throw new Error('invalid input');
+  } catch {
+    return Promise.resolve({ blindEvaluationStatus: 'BLOCKED', reason: 'invalid-investigator-input', containerProbe: null });
+  }
+  let violations, canaryCheck;
+  try {
+    violations = findBoundaryViolations(blindedInput, expectedRunId);
+    canaryCheck = scanCaseVariedCanaries(blindedInput, canaries);
+  } catch {
+    return Promise.resolve({ blindEvaluationStatus: 'BLOCKED', reason: 'invalid-investigator-input', containerProbe: null });
+  }
+  if (violations.length > 0) {
+    return Promise.resolve({ blindEvaluationStatus: 'BLOCKED', reason: violations[0], containerProbe: null });
+  }
+  if (canaryCheck.leaked) {
+    return Promise.resolve({ blindEvaluationStatus: 'BLOCKED', reason: 'canary-leakage-detected', containerProbe: null });
+  }
+  return new Promise((resolve) => {
+    const containerName = `lir-isolation-probe-${randomBytes(12).toString('hex')}`;
+    const args = [
+      'run', '--rm', '-i', '--pull=never', '--name', containerName,
+      '--user', '10001:10001',
+      '--read-only',
+      '--cap-drop=ALL',
+      '--security-opt=no-new-privileges:true',
+      '--network=none',
+      '--tmpfs', '/tmp:rw,noexec,nosuid,size=16m',
+      '--memory=128m', '--cpus=0.5', '--pids-limit=32',
+      '-e', 'NODE_ENV=production',
+      image, 'node', '-e', CONTAINER_PROBE_SCRIPT,
+    ];
+    const child = spawn('docker', args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    let stdout = '', stderr = '', settled = false;
+    const stop = (reason) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.kill('SIGKILL');
+      spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', windowsHide: true, timeout: 3000 });
+      resolve({ blindEvaluationStatus: 'BLOCKED', reason, containerProbe: null });
+    };
+    const timer = setTimeout(() => {
+      stop('docker-investigator-timeout');
+    }, timeoutMs);
+    child.stdout.on('data', (d) => { stdout += d; if (stdout.length > 65536) stop('docker-output-overflow'); });
+    child.stderr.on('data', (d) => { stderr += d; if (stderr.length > 8192) stop('docker-output-overflow'); });
+    child.stdin.on('error', () => {});
+    child.on('error', () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ blindEvaluationStatus: 'BLOCKED', reason: 'docker-spawn-error', containerProbe: null });
+    });
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      let containerProbe = null;
+      try { containerProbe = stdout ? JSON.parse(stdout) : null; } catch { containerProbe = null; }
+      resolve({
+        blindEvaluationStatus: 'BLOCKED',
+        reason: code === 0 ? 'boundary-claims-not-independently-verified' : `docker-exit-${code}`,
+        containerProbe,
+      });
+    });
+    child.stdin.end(inputJson);
+  });
 }

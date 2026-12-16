@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const FORBIDDEN_PARTICIPANT_KEYS = new Set([
@@ -10,6 +10,19 @@ export const FORBIDDEN_PARTICIPANT_KEYS = new Set([
 
 function sha256(buf) {
   return createHash('sha256').update(buf).digest('hex');
+}
+
+function readConfinedFile(base, ...parts) {
+  const target = resolve(base, ...parts);
+  const rel = relative(resolve(base), target);
+  if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)) throw new Error('unsafe-audit-path');
+  let current = resolve(base);
+  for (const part of rel.split(sep)) {
+    current = join(current, part);
+    if (lstatSync(current).isSymbolicLink()) throw new Error('symlink-audit-path');
+  }
+  if (!lstatSync(target).isFile()) throw new Error('not-a-file');
+  return readFileSync(target);
 }
 
 /**
@@ -104,11 +117,11 @@ export function auditDerivativeLineage(dir) {
   const inconclusives = [];
   const runsBySplit = Object.create(null);
   const runSplits = new Map();
-  const seenSeeds = new Set();
+  const runSeeds = new Map();
   const familySplits = new Map();
   let runsWithFamily = 0;
 
-  if (!Array.isArray(manifest.runs) || manifest.runs.length === 0) return { verdict: 'INCONCLUSIVE', error: 'missing-runs' };
+  if (!manifest || typeof manifest !== 'object' || !Array.isArray(manifest.runs) || manifest.runs.length === 0) return { verdict: 'INCONCLUSIVE', error: 'missing-runs' };
   for (const run of manifest.runs) {
     if (!run || typeof run.runId !== 'string' || !/^[a-z0-9-]{1,80}$(?![\s\S])/.test(run.runId)
       || typeof run.split !== 'string' || !/^[a-z0-9-]{1,80}$(?![\s\S])/.test(run.split)
@@ -117,8 +130,8 @@ export function auditDerivativeLineage(dir) {
     }
     if (runSplits.has(run.runId)) failures.push(`duplicate-run:${run.runId}`);
     if (run.seed !== undefined) {
-      if (seenSeeds.has(run.seed)) failures.push(`duplicate-seed:${run.seed}`);
-      seenSeeds.add(run.seed);
+      if (!Number.isSafeInteger(run.seed) || run.seed < 0) failures.push(`invalid-seed:${run.runId}`);
+      else runSeeds.set(run.runId, run.seed);
     }
     runSplits.set(run.runId, run.split);
     runsBySplit[run.split] = (runsBySplit[run.split] ?? 0) + 1;
@@ -131,9 +144,7 @@ export function auditDerivativeLineage(dir) {
     }
 
     try {
-      const labelPath = join(root, run.labelsFile);
-      if (!lstatSync(labelPath).isFile()) throw new Error('invalid-label-file');
-      const labelBytes = readFileSync(labelPath);
+      const labelBytes = readConfinedFile(root, run.labelsFile);
       if (sha256(labelBytes) !== run.labelsSha256) failures.push(`label-sha-mismatch:${run.runId}`);
     } catch {
       failures.push(`label-file-missing:${run.runId}`);
@@ -143,6 +154,79 @@ export function auditDerivativeLineage(dir) {
   for (const [family, splits] of familySplits.entries()) {
     if (splits.size > 1) failures.push(`cross-split-family:${family}`);
   }
+
+  // Verify source manifests/plans, evaluation-private digest/seeds, and codeHashes when present.
+  const sourceChecks = { verified: 0, mismatched: [], missing: [] };
+  if (!Array.isArray(manifest.sources) || manifest.sources.length === 0) inconclusives.push('missing-source-inventory');
+  for (const src of Array.isArray(manifest.sources) ? manifest.sources : []) {
+    if (!src || typeof src.name !== 'string' || !/^[a-z0-9-]+$(?![\s\S])/.test(src.name)) {
+      failures.push('invalid-source-entry');
+      continue;
+    }
+    try {
+      const mSha = sha256(readConfinedFile(resolve(root, '..'), src.name, 'dataset-manifest.json'));
+      const pSha = sha256(readConfinedFile(resolve(root, '..'), src.name, 'plan.json'));
+      if (mSha !== src.manifestSha256 || pSha !== src.planSha256) sourceChecks.mismatched.push(src.name);
+      else sourceChecks.verified += 1;
+    } catch {
+      sourceChecks.missing.push(src.name);
+    }
+  }
+  if (sourceChecks.mismatched.length > 0) failures.push(`source-hash-mismatch:${sourceChecks.mismatched.join(',')}`);
+  if (sourceChecks.missing.length > 0) inconclusives.push(`missing-source-manifests:${sourceChecks.missing.join(',')}`);
+
+  let evaluationMetadataCheck = 'unhashed';
+  let evaluationSeedCoverage = 0;
+  if (typeof manifest.evaluationMetadataSha256 === 'string') {
+    try {
+      const evalBytes = readConfinedFile(root, 'evaluation-private.json');
+      if (sha256(evalBytes) !== manifest.evaluationMetadataSha256) {
+        evaluationMetadataCheck = 'mismatch';
+        failures.push('evaluation-metadata-hash-mismatch');
+      } else {
+        const evalJson = JSON.parse(evalBytes.toString('utf8'));
+        if (!Array.isArray(evalJson.records)) throw new Error('invalid-records');
+        evaluationMetadataCheck = 'verified';
+        const evalIds = new Set();
+        for (const rec of evalJson.records) {
+          if (!rec || typeof rec.runId !== 'string' || !runSplits.has(rec.runId) || evalIds.has(rec.runId)) {
+            failures.push('invalid-or-duplicate-evaluation-run'); continue;
+          }
+          evalIds.add(rec.runId);
+          if (!Number.isSafeInteger(rec.seed) || rec.seed < 0) { inconclusives.push(`missing-evaluation-seed:${rec.runId}`); continue; }
+          evaluationSeedCoverage += 1;
+          if (runSeeds.has(rec.runId) && runSeeds.get(rec.runId) !== rec.seed) failures.push(`seed-mismatch:${rec.runId}`);
+          runSeeds.set(rec.runId, rec.seed);
+        }
+        if (evalIds.size !== runSplits.size) inconclusives.push(`incomplete-evaluation-run-coverage:${evalIds.size}/${runSplits.size}`);
+      }
+    } catch {
+      evaluationMetadataCheck = 'missing-or-invalid';
+      inconclusives.push('missing-or-invalid-evaluation-metadata');
+    }
+  } else inconclusives.push('evaluation-metadata-hash-unavailable');
+  const seedSplits = new Map();
+  for (const [runId, seed] of runSeeds) {
+    const previous = seedSplits.get(seed);
+    if (previous && previous.split !== runSplits.get(runId)) failures.push(`cross-split-seed:${seed}`);
+    else if (!previous) seedSplits.set(seed, { split: runSplits.get(runId), runId });
+  }
+  if (runSeeds.size < runSplits.size) inconclusives.push(`incomplete-seed-coverage:${runSeeds.size}/${runSplits.size}`);
+
+  const codeHashChecks = { verified: 0, drifted: [], missing: [] };
+  if (!manifest.codeHashes || typeof manifest.codeHashes !== 'object' || Array.isArray(manifest.codeHashes) || Object.keys(manifest.codeHashes).length === 0) inconclusives.push('missing-code-hashes');
+  for (const [relPath, expectedSha] of Object.entries(manifest.codeHashes ?? {})) {
+    if (typeof relPath !== 'string' || relPath.includes('..') || relPath.startsWith('/') || !/^[A-Za-z0-9._/-]+$(?![\s\S])/.test(relPath) || !/^[a-f0-9]{64}$(?![\s\S])/.test(expectedSha)) { failures.push('invalid-code-hash-entry'); continue; }
+    try {
+      const actual = sha256(readConfinedFile(resolve(root, '..', '..'), relPath));
+      if (actual === expectedSha) codeHashChecks.verified += 1;
+      else codeHashChecks.drifted.push(relPath);
+    } catch {
+      codeHashChecks.missing.push(relPath);
+    }
+  }
+  if (codeHashChecks.drifted.length) inconclusives.push('current-code-differs-from-recorded-hash');
+  if (codeHashChecks.missing.length) inconclusives.push('recorded-code-unavailable');
 
   const totalRuns = (manifest.runs ?? []).length;
   if (runsWithFamily < totalRuns) {
@@ -163,6 +247,10 @@ export function auditDerivativeLineage(dir) {
     totalRuns,
     runsBySplit,
     runsWithScenarioFamily: runsWithFamily,
+    sourceChecks,
+    evaluationMetadataCheck,
+    evaluationSeedCoverage,
+    codeHashChecks,
     failures,
     inconclusives,
     reviewSampleStatus: 'BLOCKED-unverified-blind-boundary',
