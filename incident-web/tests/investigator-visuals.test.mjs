@@ -35,8 +35,9 @@ test('contribution chart and synchronized table render signed log-odds and prese
     },
   });
 
-  assert.ok(html.includes('1. Finding'));
-  assert.ok(html.includes('5. Human Review'));
+  assert.ok(html.includes('1. Compare'));
+  assert.ok(html.includes('4. Review gates'));
+  assert.ok(html.includes('class="governance-drawer"'));
   assert.ok(html.includes('Signed raw log-odds feature contribution bar chart for toy-logistic-v1'));
   assert.ok(html.includes('Uncalibrated score; contributions use raw log-odds, not operational confidence.'));
   assert.ok(html.includes('fill="#52b788"'));

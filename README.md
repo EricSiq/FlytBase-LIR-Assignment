@@ -52,4 +52,4 @@ Docker, the replay image, browser and FFmpeg are required for full coverage. Che
 
 ## Further reading
 
-[Design overview](DesignDoc.md), [requirements register](requirements.md), [security boundaries](SECURITY.md), [PostgreSQL notes](infrastructure/postgres/README.md), [ML advisory](ml-engine/README.md) and [submission summary](SUBMISSION_DRAFT.md).
+[Full-length design](DesignDoc.md), [technical decisions](DecisionsPlanned.md), [requirements register](requirements.md), [security boundaries](SECURITY.md), [PostgreSQL notes](infrastructure/postgres/README.md), [ML advisory](ml-engine/README.md) and [submission summary](SUBMISSION_DRAFT.md).

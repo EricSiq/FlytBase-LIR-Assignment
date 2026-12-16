@@ -4,26 +4,19 @@ import { execFile, execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
+import { waitForPostgresContainer } from './helpers/postgres-ready.mjs';
 
 const exec = promisify(execFile);
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 20000, stdio: ['pipe', 'pipe', 'pipe'] });
 
-test('isolated PostgreSQL outbox preserves atomicity, idempotency and per-incident sequence', { timeout: 60000 }, async () => {
+test('isolated PostgreSQL outbox preserves atomicity, idempotency and per-incident sequence', { timeout: 90000 }, async () => {
   const name = `lir-outbox-${randomBytes(8).toString('hex')}`;
   let owned = false;
   const sql = (query) => docker('exec', '-i', name, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-At', '-c', query).trim();
   try {
     docker('run', '-d', '--rm', '--name', name, '--network', 'none', '-e', 'POSTGRES_PASSWORD=isolated-test-only', 'postgis/postgis:16-3.4');
     owned = true;
-    let ready = false;
-    for (let i = 0; i < 60; i++) {
-      try {
-        const logs = docker('logs', name);
-        if (logs.includes('PostgreSQL init process complete')) { docker('exec', name, 'pg_isready', '-U', 'postgres'); ready = true; break; }
-      }
-      catch { await new Promise((resolve) => setTimeout(resolve, 250)); }
-    }
-    assert.equal(ready, true, 'isolated database did not become ready');
+    await waitForPostgresContainer(name);
     const migration = readFileSync(new URL('../postgres/001_demo_outbox.sql', import.meta.url), 'utf8');
     sql(migration);
     sql("INSERT INTO demo_incidents (incident_id) VALUES ('inc-1')");

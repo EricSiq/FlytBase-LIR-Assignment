@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createIncidentServer } from '../../incident-service/src/server.mjs';
-import { checkPlaywrightAvailability } from '../e2e/two-browser-slice.mjs';
+import { checkPlaywrightAvailability, chromiumLaunchOptions } from '../e2e/two-browser-slice.mjs';
 
 test('demo layout stays usable on narrow and desktop viewports', async (t) => {
   const check = await checkPlaywrightAvailability();
@@ -14,7 +14,7 @@ test('demo layout stays usable on narrow and desktop viewports', async (t) => {
     const response = await fetch(`${origin}/v1/incidents`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Synthetic layout review', ownerName: 'Owner' }) });
     assert.equal(response.status, 201);
     const incident = await response.json();
-    browser = await check.pw.chromium.launch({ headless: true });
+    browser = await check.pw.chromium.launch(chromiumLaunchOptions());
     for (const width of [320, 390, 1440]) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       try {

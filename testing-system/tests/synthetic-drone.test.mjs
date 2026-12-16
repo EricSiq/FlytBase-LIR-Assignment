@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createIncidentServer } from '../../incident-service/src/server.mjs';
-import { checkPlaywrightAvailability } from '../e2e/two-browser-slice.mjs';
+import { checkPlaywrightAvailability, chromiumLaunchOptions } from '../e2e/two-browser-slice.mjs';
 
 test('two participants see a selected synthetic drone and honest disconnect state', async (t) => {
   const check = await checkPlaywrightAvailability();
@@ -21,7 +21,7 @@ test('two participants see a selected synthetic drone and honest disconnect stat
     assert.equal(authorizedSample.headers.get('x-synthetic-drone-id'), 'drone-1');
     assert.equal(authorizedSample.headers.get('cache-control'), 'no-store');
     assert.ok((await authorizedSample.arrayBuffer()).byteLength > 0);
-    browser = await check.pw.chromium.launch({ headless: true });
+    browser = await check.pw.chromium.launch(chromiumLaunchOptions());
     const pageA = await (await browser.newContext()).newPage();
     const pageB = await (await browser.newContext()).newPage();
     for (const [page, name] of [[pageA, 'Crew A'], [pageB, 'Crew B']]) {

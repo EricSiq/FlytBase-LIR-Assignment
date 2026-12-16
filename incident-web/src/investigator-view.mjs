@@ -54,18 +54,19 @@ function renderContributionChartAndTable(advisory, { caption, evidenceRefLabel }
   const maxAbs = Math.max(0.01, ...validContribs.map((c) => Math.abs(c)));
   const rowHeight = 28;
   const svgHeight = Math.max(48, 24 + rows.length * rowHeight);
-  const zeroX = 290;
+  const zeroX = 390;
   const maxBarWidth = 100;
-  const barsSvg = rows.length > 0 ? `<figure class="chart-figure"><figcaption>Signed raw log-odds contributions (baseline ${escapeHtml(formatOptionalNumber(advisory.baselineScore))}; uncalibrated)</figcaption><svg viewBox="0 0 540 ${svgHeight}" role="img" aria-label="Signed raw log-odds feature contribution bar chart for ${modelVersion}"><line x1="${zeroX}" y1="8" x2="${zeroX}" y2="${svgHeight - 8}" stroke="#6b7f96" stroke-width="1" /><text x="${zeroX}" y="${svgHeight - 2}" text-anchor="middle" fill="#bdcad6" font-size="10">0 (baseline)</text>${rows.map((item, idx) => {
+  const barsSvg = rows.length > 0 ? `<figure class="chart-figure"><figcaption>Signed raw log-odds contributions (baseline ${escapeHtml(formatOptionalNumber(advisory.baselineScore))}; uncalibrated)</figcaption><svg viewBox="0 0 560 ${svgHeight}" role="img" aria-label="Signed raw log-odds feature contribution bar chart for ${modelVersion}"><line x1="${zeroX}" y1="8" x2="${zeroX}" y2="${svgHeight - 8}" stroke="#6b7f96" stroke-width="1" /><text x="${zeroX}" y="${svgHeight - 2}" text-anchor="middle" fill="#bdcad6" font-size="10">0 (baseline)</text>${rows.map((item, idx) => {
     const y = 12 + idx * rowHeight;
     const contrib = item?.contribution;
     const validContrib = typeof contrib === 'number' && Number.isFinite(contrib);
     const barW = validContrib ? Math.max(2, Math.round((Math.abs(contrib) / maxAbs) * maxBarWidth)) : 0;
     const barX = validContrib ? (contrib < 0 ? zeroX - barW : zeroX) : zeroX;
     const fill = validContrib ? (contrib < 0 ? '#e07a5f' : '#52b788') : '#40516b';
-    const labelText = escapeHtml(item?.feature ?? 'unknown');
+    const fullLabel = String(item?.feature ?? 'unknown');
+    const labelText = escapeHtml(fullLabel.length > 24 ? fullLabel.slice(0, 21) + '...' : fullLabel);
     const valText = validContrib ? `${contrib >= 0 ? '+' : ''}${contrib.toFixed(4).replace(/\.?0+$/, '') || '0'}` : 'Missing';
-    return `<text x="6" y="${y + 13}" fill="#dce7f6" font-size="11">${labelText}</text>${validContrib ? `<rect x="${barX}" y="${y + 2}" width="${barW}" height="14" rx="2" fill="${fill}" />` : ''}<text x="${validContrib && contrib < 0 ? barX - 6 : barX + barW + 6}" y="${y + 13}" text-anchor="${validContrib && contrib < 0 ? 'end' : 'start'}" fill="#edf2fa" font-size="11">${escapeHtml(valText)}</text>`;
+    return `<text x="6" y="${y + 13}" fill="#dce7f6" font-size="11"><title>${escapeHtml(fullLabel)}</title>${labelText}</text>${validContrib ? `<rect x="${barX}" y="${y + 2}" width="${barW}" height="14" rx="2" fill="${fill}" />` : ''}<text x="${validContrib && contrib < 0 ? barX - 6 : barX + barW + 6}" y="${y + 13}" text-anchor="${validContrib && contrib < 0 ? 'end' : 'start'}" fill="#edf2fa" font-size="11">${escapeHtml(valText)}</text>`;
   }).join('')}</svg></figure>` : '';
   const tableHtml = rows.length > 0 ? `<div class="investigator-table-wrap"><table class="contribution-table"><caption>${escapeHtml(caption)}</caption><thead><tr><th scope="col">Feature</th><th scope="col">Value</th><th scope="col">Signed contribution (raw log-odds)</th></tr></thead><tbody>${rows.map((x) => `<tr><td>${escapeHtml(x?.feature ?? 'unknown')}</td><td>${escapeHtml(formatOptionalNumber(x?.value))}</td><td>${escapeHtml(formatOptionalNumber(x?.contribution))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="scope-note">No feature contributions returned.</p>';
   return `<div class="advisory-panel" role="status">${header}<p>Research-only uncalibrated toy score: <strong>${escapeHtml(formatOptionalNumber(advisory.score))}</strong> (baseline ${escapeHtml(formatOptionalNumber(advisory.baselineScore))}). Deterministic verdict remains separate and unchanged.</p>${barsSvg}${tableHtml}</div>`;
@@ -91,10 +92,14 @@ function renderReplayChartAndTable(samples) {
   const lats = sorted.map((s) => s.lat).filter((v) => typeof v === 'number' && Number.isFinite(v));
   const minLat = Math.min(...lats);
   const maxLat = Math.max(...lats);
-  const pointsSvg = sorted.map((s) => {
+  let lastLabelX = -Infinity;
+  const pointsSvg = sorted.map((s, index) => {
     const x = maxOffset <= minOffset ? 260 : 48 + Math.round(((s.offsetMs - minOffset) / (maxOffset - minOffset)) * 420);
-    const y = maxLat <= minLat ? 58 : 96 - Math.round(((s.lat - minLat) / (maxLat - minLat)) * 68);
-    return `<circle cx="${x}" cy="${y}" r="5" fill="#92c9ff" stroke="#0b1220" stroke-width="1.5"><title>offset ${escapeHtml(s.offsetMs)} ms, lat ${escapeHtml(s.lat)}, lon ${escapeHtml(s.lon)}</title></circle><text x="${x}" y="${y - 9}" text-anchor="middle" fill="#dce7f6" font-size="10">${escapeHtml(s.offsetMs)}ms</text>`;
+    const y = maxLat <= minLat ? 58 : 96 - Math.round(((s.lat - minLat) / (maxLat - minLat)) * 62);
+    const showLabel = index === 0 || (index === sorted.length - 1 ? x - lastLabelX >= 45 : x - lastLabelX >= 65 && 468 - x >= 65);
+    if (showLabel) lastLabelX = x;
+    const labelX = Math.max(55, Math.min(462, x));
+    return `<circle cx="${x}" cy="${y}" r="5" fill="#92c9ff" stroke="#0b1220" stroke-width="1.5"><title>offset ${escapeHtml(s.offsetMs)} ms, lat ${escapeHtml(s.lat)}, lon ${escapeHtml(s.lon)}</title></circle>${showLabel ? `<text x="${labelX}" y="${y - 10}" text-anchor="middle" fill="#dce7f6" font-size="10">${escapeHtml(s.offsetMs)}ms</text>` : ''}`;
   }).join('');
   const chart = `<figure class="chart-figure"><figcaption>Latitude in WGS84 degrees against relative offset in milliseconds (<code>relative-replay</code>, UTC unknown). Discrete synthetic samples only; gaps are not interpolated.</figcaption><svg viewBox="0 0 520 124" role="img" aria-label="Relative-time synthetic replay scatter plot without interpolation"><line x1="44" y1="100" x2="480" y2="100" stroke="#6b7f96" stroke-width="1" /><line x1="44" y1="16" x2="44" y2="100" stroke="#6b7f96" stroke-width="1" /><text x="260" y="118" text-anchor="middle" fill="#bdcad6" font-size="10">Relative offset (ms, UTC unknown)</text>${pointsSvg}</svg></figure>`;
   const table = `<div class="investigator-table-wrap"><table><caption>Generated samples reached so far (not a flight log)</caption><thead><tr><th scope="col">Relative offset (ms)</th><th scope="col">Latitude (WGS84 degrees)</th><th scope="col">Longitude (WGS84 degrees)</th><th scope="col">Evidence ref</th><th scope="col">Source &amp; clock</th></tr></thead><tbody>${sorted.map((s) => `<tr><td>${escapeHtml(s.offsetMs)}</td><td>${escapeHtml(s.lat)}</td><td>${escapeHtml(s.lon)}</td><td>${escapeHtml(s.evidenceRef)}</td><td>synthetic · relative-replay (UTC unknown)</td></tr>`).join('')}</tbody></table></div>`;
@@ -102,8 +107,8 @@ function renderReplayChartAndTable(samples) {
 }
 
 function renderEvaluationSection(report) {
-  const status = report?.status === 'ready' ? report.data?.status : null;
-  const baselines = report?.status === 'ready' && Array.isArray(report.data?.baselines) ? report.data.baselines : [];
+  const status = report?.data && ['ready', 'loading'].includes(report.status) ? report.data?.status : null;
+  const baselines = report?.data && ['ready', 'loading'].includes(report.status) && Array.isArray(report.data?.baselines) ? report.data.baselines : [];
   const tableHtml = baselines.length > 0 ? `<div class="investigator-table-wrap"><table class="evaluation-table"><caption>Authorized evaluation baseline comparison</caption><thead><tr><th scope="col">Baseline / Model</th><th scope="col">Scenario family</th><th scope="col">Cases</th><th scope="col">TP</th><th scope="col">FP</th><th scope="col">TN</th><th scope="col">FN</th><th scope="col">Abstained</th></tr></thead><tbody>${baselines.map((r) => `<tr><td>${escapeHtml(r.model)}</td><td>${escapeHtml(r.family)}</td><td>${escapeHtml(r.cases)}</td><td>${escapeHtml(r.tp)}</td><td>${escapeHtml(r.fp)}</td><td>${escapeHtml(r.tn)}</td><td>${escapeHtml(r.fn)}</td><td>${escapeHtml(r.abstained)}</td></tr>`).join('')}</tbody></table></div>` : '';
   return `<section class="sub-panel" aria-labelledby="evaluation-heading"><h3 id="evaluation-heading">Evaluation &amp; baseline comparison</h3><p>Independent held-out evaluation requires approved data and labels.</p><button type="button" class="eval-status-btn" ${report?.status === 'loading' ? 'disabled' : ''}>Check evaluation status</button>${!report || report.status === 'idle' ? '<p role="status">Not queried yet. Check the evaluation release gate.</p>' : ''}${report?.status === 'error' ? '<p role="alert">Evaluation status unavailable.</p>' : ''}${status === 'BLOCKED' ? `<p role="status"><strong>Evaluation: BLOCKED</strong> &middot; ${escapeHtml(report.data.reason)} &middot; Dataset ${escapeHtml(report.data.datasetStatus)} &middot; Blind evaluation ${escapeHtml(report.data.blindEvaluationStatus)}.</p>` : ''}${tableHtml}</section>`;
 }
@@ -253,10 +258,10 @@ export function renderInvestigatorHtml(state) {
       </details>
     `;
     return `<tr>
-      <td><span class="scope-note"><strong>Stage 1 · Finding</strong></span><br /><code>${escapeHtml(f.findingId)}</code><br /><span class="scope-note">${escapeHtml(f.requirementId)} (${escapeHtml(f.ruleId)})</span><br />${sourceHtml}${findingContext}</td>
-      <td><span class="scope-note"><strong>Stage 3 · Deterministic Verdict</strong></span><br /><span class="badge ${badgeClass}" data-verdict="${escapeHtml(verdict)}">Verdict: ${escapeHtml(verdict)}</span></td>
+      <td><span class="scope-note"><strong>Finding</strong></span><br /><code>${escapeHtml(f.findingId)}</code><br /><span class="scope-note">${escapeHtml(f.requirementId)} (${escapeHtml(f.ruleId)})</span><br />${sourceHtml}${findingContext}</td>
+      <td><span class="scope-note"><strong>Deterministic verdict</strong></span><br /><span class="badge ${badgeClass}" data-verdict="${escapeHtml(verdict)}">Verdict: ${escapeHtml(verdict)}</span></td>
       <td>${uncertainty}</td>
-      <td><span class="scope-note"><strong>Stage 2 &amp; 4 · Evidence &amp; Advisory</strong></span><br />${evidenceHtml}<span class="scope-note"><strong>Stage 5 · Human Review</strong></span>${reviewsHtml}</td>
+      <td><span class="scope-note"><strong>Evidence &amp; advisory</strong></span><br />${evidenceHtml}<span class="scope-note"><strong>Human review</strong></span>${reviewsHtml}</td>
     </tr>`;
   }).join('');
 
@@ -267,7 +272,7 @@ export function renderInvestigatorHtml(state) {
   const toyResult = toy?.data?.result;
   const replay = state.syntheticReplay;
   const audit = state.auditStatus;
-  const auditHtml = `<section class="sub-panel" aria-labelledby="audit-stream-heading"><h3 id="audit-stream-heading">Audit stream status</h3><p>Counts reflect this incident's committed outbox and audit rows; consumer health is not independently verified. A connected or joined consumer does not guarantee delivery.</p><button type="button" class="audit-status-btn" ${audit?.status === 'loading' ? 'disabled' : ''}>Check audit stream</button>${!audit || audit.status === 'idle' ? '<p role="status">Not queried yet. Check committed outbox and consumer counts.</p>' : ''}${audit?.status === 'error' ? '<p role="alert">Audit status unavailable.</p>' : ''}${audit?.status === 'ready' ? `${renderAuditPipelineSummary(audit.data)}<p role="status">Relay: ${escapeHtml(audit.data.relayStatus)}; ${audit.data.counts ? `outbox ${escapeHtml(audit.data.counts.total)}, pending ${escapeHtml(audit.data.counts.pending)}, consumed ${escapeHtml(audit.data.counts.consumed)}` : 'counts unavailable'}.</p>${audit.data.backlog ? `<p>Published awaiting consumer: ${escapeHtml(audit.data.backlog.publishedAwaitingConsumer)}; oldest publication: ${audit.data.backlog.oldestPublishedAt ? escapeHtml(audit.data.backlog.oldestPublishedAt) : 'none'}. Counts are separate snapshots.</p>` : ''}${audit.data.components ? `<p>Toy ML: ${escapeHtml(audit.data.components.toyMl)}; consumer: ${escapeHtml(audit.data.components.auditConsumer)}. Process and connection states are not end-to-end health checks.</p>` : ''}${Array.isArray(audit.data.recentAudit) && audit.data.recentAudit.length ? `<div class="investigator-table-wrap"><table><caption>Recent consumed audit events (latest 20)</caption><thead><tr><th scope="col">Outbox ID</th><th scope="col">Category</th><th scope="col">Incident sequence</th><th scope="col">Request trace context</th><th scope="col">Consumed at (UTC)</th></tr></thead><tbody>${audit.data.recentAudit.map((event) => `<tr><td>${escapeHtml(event.outboxId)}</td><td>${escapeHtml(event.category)}</td><td>${event.incidentSeq == null ? 'Not applicable' : escapeHtml(event.incidentSeq)}</td><td>${event.traceparent ? escapeHtml(event.traceparent) : 'Not recorded'}</td><td>${escapeHtml(event.processedAt)}</td></tr>`).join('')}</tbody></table></div>` : ''}` : ''}</section>`;
+  const auditHtml = `<section class="sub-panel" aria-labelledby="audit-stream-heading"><h3 id="audit-stream-heading">Audit stream status</h3><p>Counts reflect this incident's committed outbox and audit rows; consumer health is not independently verified. A connected or joined consumer does not guarantee delivery.</p><button type="button" class="audit-status-btn" ${audit?.status === 'loading' ? 'disabled' : ''}>Check audit stream</button>${!audit || audit.status === 'idle' ? '<p role="status">Not queried yet. Check committed outbox and consumer counts.</p>' : ''}${audit?.status === 'error' ? '<p role="alert">Audit status unavailable.</p>' : ''}${audit?.data && ['ready', 'loading'].includes(audit.status) ? `${renderAuditPipelineSummary(audit.data)}<p role="status">Relay: ${escapeHtml(audit.data.relayStatus)}; ${audit.data.counts ? `outbox ${escapeHtml(audit.data.counts.total)}, pending ${escapeHtml(audit.data.counts.pending)}, consumed ${escapeHtml(audit.data.counts.consumed)}` : 'counts unavailable'}.</p>${audit.data.backlog ? `<p>Published awaiting consumer: ${escapeHtml(audit.data.backlog.publishedAwaitingConsumer)}; oldest publication: ${audit.data.backlog.oldestPublishedAt ? escapeHtml(audit.data.backlog.oldestPublishedAt) : 'none'}. Counts are separate snapshots.</p>` : ''}${audit.data.components ? `<p>Toy ML: ${escapeHtml(audit.data.components.toyMl)}; consumer: ${escapeHtml(audit.data.components.auditConsumer)}. Process and connection states are not end-to-end health checks.</p>` : ''}${Array.isArray(audit.data.recentAudit) && audit.data.recentAudit.length ? `<div class="investigator-table-wrap"><table><caption>Recent consumed audit events (latest 20)</caption><thead><tr><th scope="col">Outbox ID</th><th scope="col">Category</th><th scope="col">Incident sequence</th><th scope="col">Request trace context</th><th scope="col">Consumed at (UTC)</th></tr></thead><tbody>${audit.data.recentAudit.map((event) => `<tr><td>${escapeHtml(event.outboxId)}</td><td>${escapeHtml(event.category)}</td><td>${event.incidentSeq == null ? 'Not applicable' : escapeHtml(event.incidentSeq)}</td><td>${event.traceparent ? escapeHtml(event.traceparent) : 'Not recorded'}</td><td>${escapeHtml(event.processedAt)}</td></tr>`).join('')}</tbody></table></div>` : ''}` : ''}</section>`;
   const replayContractValid = replay?.data?.sourceType === 'synthetic' && replay?.data?.clockDomain === 'relative-replay' && replay?.data?.sourceUtcMs === null && replay?.data?.clockUncertaintyMs === null && replay?.data?.workerStatus !== 'unavailable';
   const replaySamples = replayContractValid && Array.isArray(replay?.data?.points)
     ? replay.data.points.filter((p) => p && Number.isSafeInteger(p.offsetMs) && p.offsetMs >= 0 && Number.isFinite(p.lat) && p.lat >= -90 && p.lat <= 90 && Number.isFinite(p.lon) && p.lon >= -180 && p.lon <= 180 && typeof p.evidenceRef === 'string' && /^[A-Za-z0-9._-]{1,64}$(?![\s\S])/.test(p.evidenceRef) && p.evidenceRef !== '.' && !p.evidenceRef.includes('..'))
@@ -275,13 +280,13 @@ export function renderInvestigatorHtml(state) {
   const replaySourceLabel = replay?.data?.fixtureId ? `Synthetic fixture (${escapeHtml(replay.data.fixtureId)})` : 'Synthetic fixture';
   const replayCoordLabel = `${escapeHtml(replay?.data?.coordinateSystem ?? 'WGS84')} (${escapeHtml(replay?.data?.coordinateUnits ?? 'degrees')})`;
   const replayWorkerLabel = escapeHtml(replay?.data?.workerStatus ?? 'ready');
-  const replayHtml = `<section class="sub-panel" aria-labelledby="synthetic-replay-heading"><h3 id="synthetic-replay-heading">Generated synthetic replay</h3><p>Generated coordinates, not a flight log or live aircraft. Relative time only; fixture IDs are not stored evidence artifacts.</p><div role="group" aria-label="Synthetic replay controls">${['play', 'pause', 'restart', 'refresh'].map((action) => `<button type="button" class="synthetic-replay-btn" data-action="${action}" ${replay?.status === 'loading' ? 'disabled' : ''}>${action === 'refresh' ? 'Refresh' : action[0].toUpperCase() + action.slice(1)}</button>`).join(' ')} ${[0.5, 1, 2].map((speed) => `<button type="button" class="synthetic-replay-btn" data-action="speed" data-speed="${speed}" ${replay?.status === 'loading' ? 'disabled' : ''}>${speed}x speed</button>`).join(' ')}</div>${!replay || replay.status === 'idle' ? '<p role="status">Not loaded yet. Select Play or Refresh to load generated samples.</p>' : ''}${replay?.status === 'loading' ? '<p role="status">Updating synthetic replay...</p>' : ''}${replay?.status === 'error' || (replay?.status === 'ready' && !replayContractValid) ? `<p role="alert">Synthetic replay worker unavailable${replay?.error ? ` (${escapeHtml(replay.error)})` : ' or source/clock metadata invalid'}.</p>` : ''}${replay?.status === 'ready' && replayContractValid ? `<p role="status">${replay.data.playing ? 'Playing' : 'Paused'}; relative ${escapeHtml(replay.data.positionMs)} ms; speed ${escapeHtml(replay.data.speed)}x; UTC unknown; ${replaySourceLabel}; ${replayCoordLabel}; worker ${replayWorkerLabel}.</p>${renderReplayChartAndTable(replaySamples)}` : ''}</section>`;
-  const toyHtml = `<section class="sub-panel" aria-labelledby="toy-advisory-heading"><h3 id="toy-advisory-heading">Toy ML demonstration</h3><div class="fixture-banner">Fixed hand-created fixture, not this incident or finding. Toy-trained, uncalibrated and research-only; clock bounds are fixture assumptions. No operational prediction or accuracy claim.</div><button type="button" class="toy-advisory-btn" ${toy?.status === 'loading' ? 'disabled' : ''}>${toy?.status === 'loading' ? 'Running toy example...' : 'Run toy example'}</button>${!toy || toy.status === 'idle' ? '<p role="status">Not run yet. Run the fixed fixture to inspect contributions.</p>' : ''}${toy?.status === 'error' ? '<p role="alert">Toy example unavailable. Findings remain unchanged.</p>' : ''}${toy?.status === 'ready' ? renderContributionChartAndTable(toyResult, { caption: 'Fixture feature contributions', evidenceRefLabel: 'Fixed hand-created fixture (not this incident)' }) : ''}<p>Finding-specific advisory: ordinary captured artifacts abstain when the observation window or clock basis is unverified.</p></section>`;
+  const replayHtml = `<section class="sub-panel" aria-labelledby="synthetic-replay-heading"><h3 id="synthetic-replay-heading">Generated synthetic replay</h3><p>Generated coordinates, not a flight log or live aircraft. Relative time only; fixture IDs are not stored evidence artifacts.</p><div role="group" aria-label="Synthetic replay controls">${['play', 'pause', 'restart', 'refresh'].map((action) => `<button type="button" class="synthetic-replay-btn" data-action="${action}" ${['play', 'pause'].includes(action) ? `aria-pressed="${Boolean(replay?.data?.playing) ? action === 'play' : action === 'pause'}"` : ''} ${replay?.status === 'loading' ? 'disabled' : ''}>${action === 'refresh' ? 'Refresh' : action[0].toUpperCase() + action.slice(1)}</button>`).join(' ')} ${[0.5, 1, 2].map((speed) => `<button type="button" class="synthetic-replay-btn" data-action="speed" data-speed="${speed}" aria-pressed="${(replay?.data?.speed ?? 1) === speed}" ${replay?.status === 'loading' ? 'disabled' : ''}>${speed}x speed</button>`).join(' ')}</div>${!replay || replay.status === 'idle' ? '<p role="status">Not loaded yet. Select Play or Refresh to load generated samples.</p>' : ''}${replay?.status === 'loading' ? '<p role="status">Updating synthetic replay...</p>' : ''}<div class="replay-output">${replay?.status === 'error' || (replay?.status === 'ready' && !replayContractValid) ? `<p role="alert">Synthetic replay worker unavailable${replay?.error ? ` (${escapeHtml(replay.error)})` : ' or source/clock metadata invalid'}.</p>` : ''}${replay?.data && ['ready', 'loading'].includes(replay.status) && replayContractValid ? `<p role="status">${replay.data.playing ? 'Playing' : 'Paused'}; relative ${escapeHtml(replay.data.positionMs)} ms; speed ${escapeHtml(replay.data.speed)}x; UTC unknown; ${replaySourceLabel}; ${replayCoordLabel}; worker ${replayWorkerLabel}.</p>${renderReplayChartAndTable(replaySamples)}` : ''}</div></section>`;
+  const toyHtml = `<section class="sub-panel" aria-labelledby="toy-advisory-heading"><h3 id="toy-advisory-heading">Toy ML demonstration</h3><div class="fixture-banner">Fixed hand-created fixture, not this incident or finding. Toy-trained, uncalibrated and research-only; clock bounds are fixture assumptions. No operational prediction or accuracy claim.</div><button type="button" class="toy-advisory-btn" ${toy?.status === 'loading' ? 'disabled' : ''}>${toy?.status === 'loading' ? 'Running toy example...' : 'Run toy example'}</button>${!toy || toy.status === 'idle' ? '<p role="status">Not run yet. Run the fixed fixture to inspect contributions.</p>' : ''}${toy?.status === 'error' ? '<p role="alert">Toy example unavailable. Findings remain unchanged.</p>' : ''}${toy?.data && ['ready', 'loading'].includes(toy.status) ? renderContributionChartAndTable(toyResult, { caption: 'Fixture feature contributions', evidenceRefLabel: 'Fixed hand-created fixture (not this incident)' }) : ''}<p>Finding-specific advisory: ordinary captured artifacts abstain when the observation window or clock basis is unverified.</p></section>`;
   const evaluationHtml = renderEvaluationSection(state.evaluationReport);
   const position = state.positionReceipt;
-  const positionHtml = `<section class="sub-panel" aria-labelledby="position-receipt-heading"><h3 id="position-receipt-heading">Position receipt advisory</h3><p>Owner-scoped, process-local and non-durable. The device ID is a local authenticated-session alias, not hardware identity. Timestamps are measured after the position write commits, not at packet arrival. Sequence is server-assigned receipt order, not source continuity. Toy-trained, uncalibrated research only; not a deterministic finding or device assessment.</p><form class="position-receipt-form"><label>Incident participant ID <input name="participantId" required maxlength="64" value="${escapeHtml(position?.participantId ?? '')}" placeholder="part-2" /></label><button type="submit" ${position?.status === 'loading' ? 'disabled' : ''}>${position?.status === 'loading' ? 'Capturing receipts...' : 'Capture position receipts'}</button></form><form class="position-existing-form"><label>Existing receipt evidence ID <input name="evidenceId" required maxlength="64" placeholder="obs-..." /></label><button type="submit">Check existing receipt advisory</button></form><p>Each window is an as-of capture; later receipts are excluded.</p>${position?.status === 'error' ? `<p role="alert">${position.error === 'insufficient-server-observations' ? 'At least two recent committed position receipts are required.' : `Position receipt request unavailable (${escapeHtml(position.error)}).`}</p>` : ''}${position?.status === 'ready' ? `<p role="status">Evidence <code>${escapeHtml(position.window.evidenceId)}</code> · run <code>${escapeHtml(position.window.window?.runId ?? position.advisory?.data?.runId ?? 'not returned')}</code> · ${position.window.window?.observations ? `${escapeHtml(position.window.window.observations.length)} server receipts.` : 'Existing capture; receipt count not returned.'}</p><button type="button" class="position-advisory-btn" ${position.advisory?.status === 'loading' ? 'disabled' : ''}>Check receipt advisory</button>${position.advisory?.status === 'error' ? '<p role="alert">Receipt advisory unavailable; the deterministic finding is unchanged.</p>' : ''}${position.advisory?.status === 'ready' ? renderContributionChartAndTable(position.advisory.data, { caption: 'Position receipt advisory contributions', evidenceRefLabel: position.window.evidenceId }) : ''}` : ''}</section>`;
+  const positionHtml = `<section class="sub-panel" aria-labelledby="position-receipt-heading"><h3 id="position-receipt-heading">Position receipt advisory</h3><p>Owner-scoped, process-local and non-durable. The device ID is a local authenticated-session alias, not hardware identity. Timestamps are measured after the position write commits, not at packet arrival. Sequence is server-assigned receipt order, not source continuity. Toy-trained, uncalibrated research only; not a deterministic finding or device assessment.</p><form class="position-receipt-form"><label>Incident participant ID <input name="participantId" required maxlength="64" value="${escapeHtml(position?.participantId ?? '')}" placeholder="e.g. part-1" /></label><button type="submit" ${position?.status === 'loading' ? 'disabled' : ''}>${position?.status === 'loading' ? 'Capturing receipts...' : 'Capture position receipts'}</button></form><form class="position-existing-form"><label>Existing receipt evidence ID <input name="evidenceId" required maxlength="64" placeholder="obs-..." /></label><button type="submit">Check existing receipt advisory</button></form><p>Each window is an as-of capture; later receipts are excluded.</p>${position?.status === 'error' ? `<p role="alert">${position.error === 'insufficient-server-observations' ? 'At least two recent committed position receipts are required.' : `Position receipt request unavailable (${escapeHtml(position.error)}).`}</p>` : ''}${position?.status === 'ready' ? `<p role="status">Evidence <code>${escapeHtml(position.window.evidenceId)}</code> · run <code>${escapeHtml(position.window.window?.runId ?? position.advisory?.data?.runId ?? 'not returned')}</code> · ${position.window.window?.observations ? `${escapeHtml(position.window.window.observations.length)} server receipts.` : 'Existing capture; receipt count not returned.'}</p><button type="button" class="position-advisory-btn" ${position.advisory?.status === 'loading' ? 'disabled' : ''}>Check receipt advisory</button>${position.advisory?.status === 'error' ? '<p role="alert">Receipt advisory unavailable; the deterministic finding is unchanged.</p>' : ''}${position.advisory?.status === 'ready' ? renderContributionChartAndTable(position.advisory.data, { caption: 'Position receipt advisory contributions', evidenceRefLabel: position.window.evidenceId }) : ''}` : ''}</section>`;
   const comparisonHtml = comparable.length >= 2 ? `<section class="finding-comparison" aria-labelledby="comparison-heading">
-    <h3 id="comparison-heading">Compare findings</h3>
+    <h3 id="comparison-heading">1. Defect catcher · Compare findings</h3>
     <p>Select two imported findings for the same requirement. These are separate synthetic runs; matching requirements alone do not establish an independently controlled pair.</p>
     <form id="comparison-form"><label>First finding <select name="left" required><option value="">Choose a finding</option>${options(state.comparisonSelection?.left)}</select></label>
     <label>Second finding <select name="right" required><option value="">Choose a finding</option>${options(state.comparisonSelection?.right)}</select></label>
@@ -292,8 +297,9 @@ export function renderInvestigatorHtml(state) {
     </section>` : '';
 
   return `
-    <h2 id="investigator-heading">Investigator findings (synthetic, owner-scoped)</h2>
-    <p class="scope-note">Synthetic research findings only. Imported test artifacts verify local SHA-256 byte integrity against a run manifest (not independently authenticated provenance); manual summaries have no artifact verification. Finding-specific advisories abstain when observation scope or clock evidence is unverified. The separate toy example is uncalibrated. No operational or real-time claim is made.</p>
+    <div class="workbench-intro"><h2 id="investigator-heading">Investigator &amp; QA workbench</h2><span class="provenance-pill">Synthetic · owner-scoped · research only</span></div>
+    <p class="gate-strip">Project gates <span class="badge badge-delayed">Blind evaluation: BLOCKED</span> <span class="badge badge-unknown">v4 unapproved</span> <span class="badge badge-unknown">v5 research-only</span></p>
+    <p class="scope-note">Inspect deterministic findings and their evidence. Imported artifacts provide local SHA-256 byte integrity only; provenance is unauthenticated. Finding-specific advisories abstain when observation scope or clock evidence is unverified. The separate toy example is uncalibrated. No operational or real-time claim is made.</p>
     <form id="investigator-form" class="investigator-form">
       <label>Finding target ID
         <input id="investigator-incident-id" name="incidentId" type="text" required value="${escapeHtml(state.incidentId)}" placeholder="inc-..." />
@@ -306,14 +312,14 @@ export function renderInvestigatorHtml(state) {
     <p id="investigator-status" class="${state.status === 'error' ? 'error-banner' : 'scope-note'}" role="${state.status === 'error' ? 'alert' : 'status'}" aria-live="polite">${escapeHtml(statusText)}</p>
     ${state.status === 'ready' ? `
       <ol class="journey-stages" aria-label="Investigator review stages">
-        <li>1. Finding</li>
-        <li>2. Evidence &amp; Integrity</li>
-        <li>3. Deterministic Verdict</li>
-        <li>4. ML Advisory / Abstention</li>
-        <li>5. Human Review</li>
+        <li>1. Compare</li><li>2. Inspect evidence</li><li>3. Explore advisory &amp; replay</li><li>4. Review gates</li>
       </ol>
       <p class="scope-note">${['PASS', 'FAIL', 'INCONCLUSIVE', 'BLOCKED'].map((verdict) => `${verdict}: ${state.findings.filter((entry) => entry.finding.verdict === verdict).length}`).join(' · ')}</p>
-      <nav class="investigator-jumps" aria-label="Investigator panels">${[['comparison-heading','Compare'], ['toy-advisory-heading','Toy ML'], ['position-receipt-heading','Position advisory'], ['audit-stream-heading','Audit'], ['synthetic-replay-heading','Replay'], ['evaluation-heading','Evaluation']].filter(([id]) => id !== 'comparison-heading' || comparable.length >= 2).map(([id, label]) => `<a href="#${id}">${label}</a>`).join('')}</nav>
+      ${comparisonHtml}
+      ${!comparisonHtml ? '<p class="scope-note">No comparable imported pair is available. Inspect the individual findings below.</p>' : ''}
+      <section class="workbench-step" aria-labelledby="evidence-step-heading">
+      <h3 id="evidence-step-heading">2. Findings &amp; verified evidence</h3>
+      <p class="scope-note">Expand an imported artifact to inspect recorded observations, service events and escaped JSON. Review notes leave the original finding unchanged.</p>
       <div class="investigator-table-wrap">
         <table id="investigator-table" class="investigator-table">
           <caption>Authorized synthetic testing findings for incident <code>${escapeHtml(state.incidentId)}</code></caption>
@@ -328,14 +334,23 @@ export function renderInvestigatorHtml(state) {
           <tbody>${rows}</tbody>
         </table>
       </div>
-      ${comparisonHtml}
+      </section>
+      <section class="workbench-step" aria-labelledby="explore-step-heading">
+      <h3 id="explore-step-heading">3. Advisory &amp; synthetic replay</h3>
       <div class="investigator-panels">
       ${toyHtml}
-      ${positionHtml}
       ${replayHtml}
+      </div>
+      </section>
+      <details class="governance-drawer">
+      <summary>4. Governance, audit &amp; release gates</summary>
+      <p class="scope-note">Inspect audit delivery, receipt scope and evaluation status. Release and blind-evaluation claims require independent approval.</p>
+      <div class="investigator-panels">
+      ${positionHtml}
       ${auditHtml}
       ${evaluationHtml}
       </div>
+      </details>
     ` : ''}
   `;
 }
@@ -353,6 +368,27 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
     replayGeneration++;
     if (replayTimer) { clearTimeout(replayTimer); replayTimer = null; }
   };
+  // Polling updates only the replay output. Keep other panels, controls and
+  // their DOM nodes intact while the user reads evidence or edits a review.
+  const patchReplayOutput = () => {
+    const output = container.querySelector('.replay-output');
+    if (!output) return;
+    const template = document.createElement('template');
+    template.innerHTML = renderInvestigatorHtml(state);
+    const next = template.content.querySelector('.replay-output');
+    if (!next) return;
+    const scroll = output.querySelector('.investigator-table-wrap')?.scrollLeft ?? 0;
+    output.replaceChildren(...next.childNodes);
+    const table = output.querySelector('.investigator-table-wrap');
+    if (table) table.scrollLeft = scroll;
+    for (const button of container.querySelectorAll('.synthetic-replay-btn[aria-pressed]')) {
+      const { action, speed } = button.dataset;
+      const data = state.syntheticReplay?.data;
+      const pressed = action === 'speed' ? Number(speed) === (data?.speed ?? 1)
+        : action === 'play' ? Boolean(data?.playing) : !data?.playing;
+      button.setAttribute('aria-pressed', String(pressed));
+    }
+  };
   const scheduleReplayPoll = (generation, incidentId, token) => {
     stopReplayTimer();
     if (typeof requestSyntheticReplay !== 'function') return;
@@ -364,12 +400,12 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
         const data = await requestSyntheticReplay('', { incidentId, token });
         if (generation !== requestGeneration || pollReplayGen !== replayGeneration || !container.isConnected) return;
         state = { ...state, syntheticReplay: { status: 'ready', data } };
-        render();
+        patchReplayOutput();
         if (data?.playing) scheduleReplayPoll(generation, incidentId, token);
       } catch (err) {
         if (generation !== requestGeneration || pollReplayGen !== replayGeneration || !container.isConnected) return;
         state = { ...state, syntheticReplay: { status: 'error', error: err?.message || 'synthetic-replay-unavailable' } };
-        render();
+        patchReplayOutput();
       }
     }, 1000);
   };
@@ -401,7 +437,16 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
     const tokenInput = container.querySelector('#investigator-token');
     if (incidentInput) state = { ...state, incidentId: incidentInput.value };
     if (tokenInput) lastTokenValue = tokenInput.value;
+    const openContexts = [...container.querySelectorAll('.finding-context')].map((node) => node.open);
+    const governanceOpen = container.querySelector('.governance-drawer')?.open ?? false;
+    const scrollPositions = [...container.querySelectorAll('.evidence-json, .investigator-table-wrap')].map((node) => [node.scrollLeft, node.scrollTop]);
     container.innerHTML = renderInvestigatorHtml(state);
+    const governance = container.querySelector('.governance-drawer');
+    if (governance) governance.open = governanceOpen;
+    container.querySelectorAll('.finding-context').forEach((node, index) => { if (openContexts[index]) node.open = true; });
+    container.querySelectorAll('.evidence-json, .investigator-table-wrap').forEach((node, index) => {
+      if (scrollPositions[index]) node.scrollTo(...scrollPositions[index]);
+    });
     const restoredToken = container.querySelector('#investigator-token');
     if (restoredToken && lastTokenValue) restoredToken.value = lastTokenValue;
     const form = container.querySelector('#investigator-form');
@@ -413,7 +458,7 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
         positionGeneration += 1;
         lastTokenValue = container.querySelector('#investigator-token')?.value ?? '';
         state = { ...state, status: 'idle', error: null, findings: [], evidenceDetails: {}, comparison: null, comparisonSelection: null, reviewStatusByFinding: {}, toyAdvisory: null, syntheticReplay: null, auditStatus: null, evaluationReport: null, positionReceipt: null };
-        container.querySelector('#investigator-table')?.closest('.investigator-table-wrap')?.remove();
+        container.querySelectorAll('.workbench-step, .governance-drawer').forEach((node) => node.remove());
         container.querySelector('.journey-stages')?.remove();
         container.querySelector('.finding-comparison')?.remove();
         container.querySelector('section[aria-labelledby="toy-advisory-heading"]')?.remove();
@@ -463,7 +508,7 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
       const generation = requestGeneration;
       const incidentId = container.querySelector('#investigator-incident-id')?.value.trim() || state.incidentId;
       const token = container.querySelector('#investigator-token')?.value.trim() || lastTokenValue;
-      state = { ...state, auditStatus: { status: 'loading' } }; render();
+      state = { ...state, auditStatus: { ...state.auditStatus, status: 'loading' } }; render();
       try {
         if (typeof fetchAuditStreamStatus !== 'function') throw new Error('unavailable');
         const data = await fetchAuditStreamStatus('', { incidentId, token });
@@ -478,7 +523,7 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
         const generation = requestGeneration, myReplayGen = ++replayGeneration, action = button.dataset.action, speedAttr = button.dataset.speed;
         const incidentId = container.querySelector('#investigator-incident-id')?.value.trim() || state.incidentId;
         const token = container.querySelector('#investigator-token')?.value.trim() || lastTokenValue;
-        state = { ...state, syntheticReplay: { status: 'loading' } }; render();
+        state = { ...state, syntheticReplay: { ...state.syntheticReplay, status: 'loading' } }; render();
         try {
           if (typeof requestSyntheticReplay !== 'function') throw new Error('unavailable');
           const data = await requestSyntheticReplay('', { incidentId, token, action: action === 'refresh' ? null : action, speed: action === 'speed' ? Number(speedAttr) : undefined });
@@ -493,7 +538,7 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
       const generation = requestGeneration;
       const incidentId = container.querySelector('#investigator-incident-id')?.value.trim() || state.incidentId;
       const token = container.querySelector('#investigator-token')?.value.trim() || lastTokenValue;
-      state = { ...state, evaluationReport: { status: 'loading' } }; render();
+      state = { ...state, evaluationReport: { ...state.evaluationReport, status: 'loading' } }; render();
       try {
         if (typeof fetchEvaluationStatus !== 'function') throw new Error('unavailable');
         const data = await fetchEvaluationStatus('', { incidentId, token });
@@ -506,7 +551,7 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
       const generation = requestGeneration;
       const incidentId = container.querySelector('#investigator-incident-id')?.value.trim() || state.incidentId;
       const token = container.querySelector('#investigator-token')?.value.trim() || lastTokenValue;
-      state = { ...state, toyAdvisory: { status: 'loading' } };
+      state = { ...state, toyAdvisory: { ...state.toyAdvisory, status: 'loading' } };
       render();
       try {
         if (typeof fetchToyAdvisory !== 'function') throw new Error('unavailable');
@@ -596,7 +641,6 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
     const comparisonForm = container.querySelector('#comparison-form');
     for (const select of comparisonForm?.querySelectorAll('select') ?? []) {
       select.addEventListener('change', () => {
-        stopReplayTimer();
       comparisonGeneration += 1;
         state = { ...state, comparison: null, comparisonSelection: { ...state.comparisonSelection, [select.name]: select.value } };
         container.querySelector('.comparison-columns')?.remove();
@@ -712,6 +756,12 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
           status: findings.length === 0 ? 'empty' : 'ready',
           error: null,
           findings,
+          comparisonSelection: (() => {
+            const candidates = findings.filter((item) => item.sourceKind === 'imported-test-artifact' && item.importMetadata?.verifiedArtifacts?.length);
+            const pass = candidates.find((item) => item.finding?.verdict === 'PASS' && candidates.some((other) => other.finding?.verdict === 'FAIL' && other.finding.requirementId === item.finding.requirementId));
+            const fail = pass && candidates.find((item) => item.finding?.verdict === 'FAIL' && item.finding.requirementId === pass.finding.requirementId);
+            return pass && fail ? { left: pass.finding.findingId, right: fail.finding.findingId } : null;
+          })(),
           evidenceDetails: {},
         };
       } catch (err) {
@@ -725,14 +775,26 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
           evidenceDetails: {},
         };
       }
-      render(focusIfUnmoved('#comparison-form button[type="submit"]'));
+      render(focusIfUnmoved('#investigator-load-btn'));
     });
   };
 
   render();
   return {
-    setIncidentId(id) {
-      if (typeof id === 'string' && id && !state.incidentId) {
+    setIncidentId(id, { replace = false } = {}) {
+      if (typeof id === 'string' && id && (!state.incidentId || (replace && state.incidentId !== id))) {
+        if (replace) {
+          stopReplayTimer();
+          requestGeneration++;
+          comparisonGeneration++;
+          positionGeneration++;
+          lastTokenValue = '';
+          const token = container.querySelector('#investigator-token');
+          if (token) token.value = '';
+          state = createInitialInvestigatorState();
+        }
+        const input = container.querySelector('#investigator-incident-id');
+        if (input) input.value = id;
         state = { ...state, incidentId: id };
         render();
       }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createIncidentServer } from '../../incident-service/src/server.mjs';
-import { checkPlaywrightAvailability } from '../e2e/two-browser-slice.mjs';
+import { checkPlaywrightAvailability, chromiumLaunchOptions } from '../e2e/two-browser-slice.mjs';
 
 test('late joiner receives a scoped incident briefing and no private message', async (t) => {
   const check = await checkPlaywrightAvailability();
@@ -25,7 +25,7 @@ test('late joiner receives a scoped incident briefing and no private message', a
     for (let i = 0; i < 51; i += 1) {
       await post(`/v1/incidents/${inc.incidentId}/position`, { lat: 12.97, lon: 77.59, clientEventId: `history-pos-${i}` }, inc.ownerToken);
     }
-    browser = await check.pw.chromium.launch({ headless: true });
+    browser = await check.pw.chromium.launch(chromiumLaunchOptions());
     const page = await browser.newPage();
     await page.goto(origin);
     await page.fill('input[name="incidentId"]', inc.incidentId);

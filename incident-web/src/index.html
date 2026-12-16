@@ -125,11 +125,58 @@
     .audit-pipeline { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; list-style: none; padding: 0; margin: 12px 0; }
     .audit-pipeline li { padding: 8px 10px; border: 1px solid #344454; border-radius: 6px; background: #0b1220; font-size: .85rem; }
     .audit-pipeline strong { display: block; font-size: 1rem; color: #f4f8fb; }
+    .workspace-bar { max-width: 1440px; margin: 0 auto; padding: 22px clamp(16px, 3vw, 40px) 0; }
+    .workspace-brand { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 14px; }
+    .workspace-brand strong { font-size: 1.1rem; letter-spacing: -.02em; }
+    .workspace-brand span { color: #bdcad6; font-size: .85rem; }
+    .workspace-tabs { display: flex; gap: 6px; border-bottom: 1px solid #344454; }
+    .workspace-tabs [role="tab"] { min-height: 44px; padding: 10px 16px; color: #bdcad6; text-decoration: none; border-bottom: 3px solid transparent; }
+    .workspace-tabs [aria-selected="true"] { color: #f4f8fb; border-bottom-color: #92c9ff; font-weight: 700; }
+    .workspace-tabs [role="tab"]:hover { background: #1a2a39; }
+    #investigator-view, #synthetic-video-panel { width: calc(100% - 2 * clamp(16px, 3vw, 40px)); max-width: 1360px; margin: 0 auto 28px; }
+    #investigator-workspace { padding: 28px 0; }
+    .workbench-intro { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .workbench-intro h2 { font-size: clamp(1.3rem, 2.4vw, 1.8rem); margin: 0; }
+    .provenance-pill { border: 1px solid #52708b; border-radius: 20px; padding: 4px 10px; color: #c6dceb; font-size: .8rem; }
+    .gate-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: #bdcad6; font-size: .8rem; }
+    .workbench-step { margin-top: 22px; padding-top: 18px; border-top: 1px solid #344454; min-width: 0; }
+    .workbench-step > h3 { margin-top: 0; font-size: 1.1rem; }
+    .governance-drawer { margin-top: 20px; border: 1px solid #344454; padding: 14px; border-radius: 8px; }
+    .governance-drawer > summary { cursor: pointer; font-weight: 700; }
+    time, code, .telemetry-readout, .audit-pipeline { font-variant-numeric: tabular-nums; }
+    @media (max-width: 767px) { .workspace-tabs [role="tab"] { flex: 1; text-align: center; padding: 10px 6px; } #investigator-workspace { padding: 18px 0; } }
+    #synthetic-video-panel { margin: 0 auto 28px; }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
+    .synthetic-replay-btn[aria-pressed="true"] { background: #245f78; color: #fff; border-color: #92c9ff; }
+    .synthetic-replay-btn[aria-pressed="true"]:hover:not(:disabled) { background: #30728e; color: #fff; }
+    .investigator-table-wrap table { width: 100%; border-collapse: collapse; text-align: left; overflow-wrap: normal; }
+    .investigator-table-wrap th, .investigator-table-wrap td { padding: 10px 12px; vertical-align: top; border-bottom: 1px solid #344454; }
+    .investigator-table-wrap th { color: #dce7f6; }
+    .investigator-table-wrap table:not(.investigator-table) { min-width: 460px; }
+    .investigator-table-wrap code { overflow-wrap: anywhere; }
+    .finding-context dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
+    .finding-context dt { color: #bdcad6; }
+    .finding-context dd { margin: 0; overflow-wrap: anywhere; }
+    .finding-context summary, .review-box summary { cursor: pointer; color: #a7d5ed; }
+    [aria-labelledby="synthetic-replay-heading"] { grid-column: 1 / -1; }
+    .replay-output { min-width: 0; }
+    @media (min-width: 1300px) {
+      .replay-output { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 16px; align-items: start; }
+      .replay-output > p { grid-column: 1 / -1; }
+    }
     .fixture-banner { padding: 10px 12px; border: 1px solid #c9984f; border-radius: 6px; background: #3b2b15; color: #fff4dd; font-size: .87rem; margin: 10px 0; }
   </style>
 </head>
 <body>
-  <nav class="lir-shell" style="padding-bottom: 0;" aria-label="Section shortcut"><a href="#investigator-heading">Jump to Investigator findings</a></nav>
+  <div class="workspace-bar">
+    <div class="workspace-brand"><strong>Live Incident Response</strong><span>Isolated synthetic workspace</span></div>
+    <nav class="workspace-tabs" role="tablist" aria-label="Workspace">
+      <a id="responder-tab" role="tab" href="#responder-heading" aria-controls="responder-workspace" aria-selected="true">Responder</a>
+      <a id="investigator-tab" role="tab" href="#investigator-heading" aria-controls="investigator-workspace" aria-selected="false" tabindex="-1">Investigator &amp; QA</a>
+    </nav>
+  </div>
+  <div id="responder-workspace" role="tabpanel" aria-labelledby="responder-tab">
+  <span id="responder-heading" hidden>Responder workspace</span>
   <div id="app"></div>
   <details id="synthetic-video-panel" class="lir-panel synthetic-video-panel" aria-labelledby="synthetic-video-heading" hidden>
     <summary id="synthetic-video-heading">Synthetic video sample (prerecorded)</summary>
@@ -137,7 +184,10 @@
     <video id="synthetic-video" controls muted playsinline loop aria-label="Selected drone synthetic sample"></video>
     <p id="synthetic-video-status" role="status">Sample unavailable; frame progress unknown.</p>
   </details>
-  <section id="investigator-view" class="lir-panel synthetic-video-panel" aria-labelledby="investigator-heading"></section>
+  </div>
+  <div id="investigator-workspace" role="tabpanel" aria-labelledby="investigator-tab" hidden>
+    <section id="investigator-view" class="lir-panel" aria-labelledby="investigator-heading"></section>
+  </div>
   <script type="module" src="/src/app.mjs"></script>
 </body>
 </html>

@@ -388,7 +388,7 @@ export function renderParticipantView(state, nowUtcMs = Date.now(), nowMonotonic
 
   return `<main class="lir-shell" data-connection="${escapeHtml(state.connectionStatus)}" data-join-status="${escapeHtml(state.joinStatus)}" data-latest-seq="${Number(state.latestSeq) || 0}" data-snapshot-count="${Number(state.snapshotCount) || 0}">
   <header class="lir-header">
-    <h1>${escapeHtml(state.title || 'Live Incident Response')}</h1>
+    <h1>${escapeHtml(state.title || 'Responder workspace')}</h1>
     ${state.joinStatus === 'joined' ? `<div class="header-actions"><span>Incident ID: ${escapeHtml(state.incidentId)}</span> <button type="button" id="copy-incident-id">Copy incident ID</button><span id="copy-status" role="status">${escapeHtml(state.copyStatus ?? '')}</span></div>` : ''}
     <span class="conn-badge" data-connection-badge="${escapeHtml(badgeState)}">${escapeHtml(badgeLabel)}</span>
   </header>
@@ -399,7 +399,7 @@ export function renderParticipantView(state, nowUtcMs = Date.now(), nowMonotonic
     <h2>Join a local incident</h2>
     <p class="scope-note">Synthetic prototype — not for operational use.</p>
     <p class="scope-note">Choose a demo participant below, or enter an incident ID and invite token.</p>
-    <div id="quick-join-presets" hidden><label>Demo participant <select id="quick-join-select"><option value="">Manual entry</option></select></label><p class="scope-note">Synthetic demo credentials are temporary and shared by these participants.</p></div>
+    <div id="quick-join-presets" hidden><label>Demo participant <select id="quick-join-select"><option value="">Manual entry</option></select></label><button id="quick-join-fill" type="button">Fill participant details</button><p id="quick-join-status" class="scope-note" role="status" aria-live="polite">Synthetic demo credentials are temporary and shared by these participants.</p></div>
     <form id="join-form">
       <label>Incident ID <input name="incidentId" placeholder="Incident ID" autocomplete="off" value="${escapeHtml(state.incidentId || '')}" /></label>
       <label>Invite token <input name="inviteToken" type="password" placeholder="Invite token" autocomplete="off" /></label>
@@ -409,16 +409,19 @@ export function renderParticipantView(state, nowUtcMs = Date.now(), nowMonotonic
   </section>
   ${state.joinStatus === 'joined' ? `<div class="lir-grid">
     ${renderIncidentBriefing(state, nowUtcMs, nowMonotonicMs)}
+    <section class="lir-panel" id="map-panel" aria-labelledby="map-heading" data-crs="${escapeHtml(MAP_CONTRACT_V1.coordinateSystem)}" data-source-precision="${escapeHtml(MAP_CONTRACT_V1.sourcePrecisionDecimals)}" data-provisional-tolerance-deg="${escapeHtml(MAP_CONTRACT_V1.provisionalToleranceDeg)}" data-tolerance-approved="${escapeHtml(MAP_CONTRACT_V1.toleranceApproved)}"${mapAttrs}>
+      <h2 id="map-heading">Incident map and coordinates</h2>
+      ${mapMarkup}
+      ${selectedEntity
+        ? `<p id="map-selection">Selected: <strong>${escapeHtml(selectedEntity.label)}</strong> (${escapeHtml(selectedEntity.id)}) at (${Number(selectedEntity.lat).toFixed(MAP_CONTRACT_V1.sourcePrecisionDecimals)}, ${Number(selectedEntity.lon).toFixed(MAP_CONTRACT_V1.sourcePrecisionDecimals)}) · source time ${escapeHtml(safeUtcLabel(selectedEntity.ts))}</p>`
+        : '<p id="map-selection">No coordinate entity selected.</p>'}
+      <p class="scope-note">CRS: ${escapeHtml(MAP_CONTRACT_V1.coordinateSystem)} · Precision: ${escapeHtml(MAP_CONTRACT_V1.sourcePrecisionDecimals)} dp · Provisional tolerance: ${escapeHtml(MAP_CONTRACT_V1.provisionalToleranceDeg)} deg (unapproved) · Video feed (T2.6/T4.4): incomplete/unavailable.</p>
+    </section>
+
     <section class="lir-panel">
       <h2>Participants</h2>
       <p class="scope-note">Position freshness compares source and receipt times using provisional local-clock assumptions.</p>
       <ul id="participant-list">${participantItems || '<li>No participants</li>'}</ul>
-    </section>
-    <section class="lir-panel" id="drone-panel">
-      <h2>Simulated drones</h2>
-      ${drones.length ? `<label>Select drone <select id="drone-selection" aria-label="Select drone">${droneOptions}</select></label>` : ''}
-      ${droneDetails}
-      <p class="scope-note">Synthetic shared test fleet; source ${escapeHtml(fleet?.status ?? 'unavailable')}. Freshness uses source time and assumes a shared local clock; thresholds are provisional. Real drone video is unavailable.</p>
     </section>
     <section class="lir-panel">
       <h2>Shared Markers</h2>
@@ -458,13 +461,11 @@ export function renderParticipantView(state, nowUtcMs = Date.now(), nowMonotonic
       <button id="history-load" type="button" ${state.joinStatus !== 'joined' || state.historyStatus === 'loading' ? 'disabled' : ''}>${historyButton}</button>
       <ol id="history-list">${historyRows}</ol>
     </section>
-    <section class="lir-panel" id="map-panel" aria-labelledby="map-heading" data-crs="${escapeHtml(MAP_CONTRACT_V1.coordinateSystem)}" data-source-precision="${escapeHtml(MAP_CONTRACT_V1.sourcePrecisionDecimals)}" data-provisional-tolerance-deg="${escapeHtml(MAP_CONTRACT_V1.provisionalToleranceDeg)}" data-tolerance-approved="${escapeHtml(MAP_CONTRACT_V1.toleranceApproved)}"${mapAttrs}>
-      <h2 id="map-heading">Incident map and coordinates</h2>
-      ${mapMarkup}
-      ${selectedEntity
-        ? `<p id="map-selection">Selected: <strong>${escapeHtml(selectedEntity.label)}</strong> (${escapeHtml(selectedEntity.id)}) at (${Number(selectedEntity.lat).toFixed(MAP_CONTRACT_V1.sourcePrecisionDecimals)}, ${Number(selectedEntity.lon).toFixed(MAP_CONTRACT_V1.sourcePrecisionDecimals)}) · source time ${escapeHtml(safeUtcLabel(selectedEntity.ts))}</p>`
-        : '<p id="map-selection">No coordinate entity selected.</p>'}
-      <p class="scope-note">CRS: ${escapeHtml(MAP_CONTRACT_V1.coordinateSystem)} · Precision: ${escapeHtml(MAP_CONTRACT_V1.sourcePrecisionDecimals)} dp · Provisional tolerance: ${escapeHtml(MAP_CONTRACT_V1.provisionalToleranceDeg)} deg (unapproved) · Video feed (T2.6/T4.4): incomplete/unavailable.</p>
+    <section class="lir-panel" id="drone-panel">
+      <h2>Simulated drones</h2>
+      ${drones.length ? `<label>Select drone <select id="drone-selection" aria-label="Select drone">${droneOptions}</select></label>` : ''}
+      ${droneDetails}
+      <p class="scope-note">Synthetic shared test fleet; source ${escapeHtml(fleet?.status ?? 'unavailable')}. Freshness uses source time and assumes a shared local clock; thresholds are provisional. Real drone video is unavailable.</p>
     </section>
     <section class="lir-panel" id="video-panel" aria-labelledby="video-heading" data-video-status="unavailable" data-feed-id="" data-decoded-frames="" data-frame-progress="unknown">
       <h2 id="video-heading">Live camera feed (unavailable)</h2>

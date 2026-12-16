@@ -74,7 +74,7 @@ async function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
 /**
  * Creates an isolated, loopback-only incident-service HTTP/SSE server.
  */
-export function createIncidentServer(rawEnv = process.env, { videoFactory = createSyntheticVideoSamples, enableDemoJoinPresets = false, mlServiceFactory = startToyMlService, streamingFactory = createDemoStreaming, replayWorkerLauncher } = {}) {
+export function createIncidentServer(rawEnv = process.env, { videoFactory = createSyntheticVideoSamples, enableDemoJoinPresets = false, demoJoinIncident = null, mlServiceFactory = startToyMlService, streamingFactory = createDemoStreaming, replayWorkerLauncher } = {}) {
   const config = loadConfig(rawEnv);
   const targetNonce = rawEnv.INCIDENT_TARGET_NONCE || randomBytes(16).toString('hex');
   const store = rawEnv.INCIDENT_STORE_MODE === 'postgres-async' && rawEnv.INCIDENT_PG_ALLOW_ISOLATED === '1'
@@ -307,9 +307,14 @@ export function createIncidentServer(rawEnv = process.env, { videoFactory = crea
       if (!demoJoinPresets) {
         // Concurrent browser tabs must share one incident, including with async storage.
         demoJoinPresetsTask ??= (async () => {
-          const created = await manager.createIncident({ title: 'Synthetic incident demo', ownerName: 'Demo coordinator' });
-          if (created.status !== 201) return null;
-          const { incidentId, inviteToken } = created.body;
+          let incident = demoJoinIncident;
+          if (!incident) {
+            const created = await manager.createIncident({ title: 'Synthetic incident demo', ownerName: 'Demo coordinator' });
+            if (created.status !== 201) return null;
+            incident = created.body;
+          }
+          const { incidentId, inviteToken } = incident;
+          if (typeof incidentId !== 'string' || typeof inviteToken !== 'string' || !incidentId || !inviteToken) return null;
           return ['Crew A', 'Crew B', 'Drone operator'].map((name) => ({ label: name, participantName: name, incidentId, inviteToken }));
         })();
         try { demoJoinPresets = await demoJoinPresetsTask; }

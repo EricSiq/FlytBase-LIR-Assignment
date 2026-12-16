@@ -1,22 +1,35 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createIncidentServer } from '../../incident-service/src/server.mjs';
-import { checkPlaywrightAvailability } from '../e2e/two-browser-slice.mjs';
+import { checkPlaywrightAvailability, chromiumLaunchOptions } from '../e2e/two-browser-slice.mjs';
 
 test('synthetic quick-join presets fill credentials and join the same incident', async (t) => {
   const check = await checkPlaywrightAvailability();
   if (!check.available) { t.skip(`chromium-unavailable:${check.reason}`); return; }
-  const server = createIncidentServer({}, { enableDemoJoinPresets: true });
+  const demoJoinIncident = {};
+  const server = createIncidentServer({}, { enableDemoJoinPresets: true, demoJoinIncident });
   let browser;
   try {
     const { host, port } = await server.start();
-    browser = await check.pw.chromium.launch({ headless: true });
+    const created = await (await fetch(`http://${host}:${port}/v1/incidents`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: 'Intake demo', ownerName: 'Owner' }),
+    })).json();
+    Object.assign(demoJoinIncident, { incidentId: created.incidentId, inviteToken: created.inviteToken });
+    const presetResponse = await fetch(`http://${host}:${port}/demo/join-presets`, { headers: { 'x-demo-request': '1' } });
+    const presetText = await presetResponse.text();
+    assert.ok(!presetText.includes(created.ownerToken), 'public demo presets must never expose owner credentials');
+    browser = await check.pw.chromium.launch(chromiumLaunchOptions());
     const page = await browser.newPage();
     await page.goto(`http://${host}:${port}`);
     await page.locator('#quick-join-presets').waitFor({ state: 'visible' });
     assert.equal(await page.getByLabel('Your name').inputValue(), 'Crew A');
     const id = await page.getByLabel('Incident ID').inputValue();
+    assert.equal(id, created.incidentId);
     assert.ok(id && await page.getByLabel('Invite token').inputValue());
+    await page.getByLabel('Your name').fill('Edited name');
+    await page.getByRole('button', { name: 'Fill participant details' }).click();
+    assert.equal(await page.getByLabel('Your name').inputValue(), 'Crew A');
     await page.getByLabel('Demo participant').selectOption('1');
     assert.equal(await page.getByLabel('Your name').inputValue(), 'Crew B');
     assert.equal(await page.getByLabel('Incident ID').inputValue(), id);
@@ -44,7 +57,7 @@ test('demo controls preserve focus, update recipients and clear accepted Enter s
     });
     assert.equal(createdResponse.status, 201);
     const incident = await createdResponse.json();
-    browser = await check.pw.chromium.launch({ headless: true });
+    browser = await check.pw.chromium.launch(chromiumLaunchOptions());
     const page = await browser.newPage();
     await page.goto(origin);
     assert.equal(await page.locator('.lir-grid').count(), 0);

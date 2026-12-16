@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createIncidentServer } from '../../incident-service/src/server.mjs';
-import { checkPlaywrightAvailability } from '../e2e/two-browser-slice.mjs';
+import { checkPlaywrightAvailability, chromiumLaunchOptions } from '../e2e/two-browser-slice.mjs';
 
 test('two-browser messaging delivers incident-wide text and isolates targeted messages server-side', async (t) => {
   const browserCheck = await checkPlaywrightAvailability();
@@ -21,7 +21,7 @@ test('two-browser messaging delivers incident-wide text and isolates targeted me
       body: JSON.stringify({ title: 'Messaging Slice', ownerName: 'Owner A' }),
     })).json();
 
-    browser = await browserCheck.pw.chromium.launch({ headless: true });
+    browser = await browserCheck.pw.chromium.launch(chromiumLaunchOptions());
     const pageA = await (await browser.newContext()).newPage();
     const pageB = await (await browser.newContext()).newPage();
 

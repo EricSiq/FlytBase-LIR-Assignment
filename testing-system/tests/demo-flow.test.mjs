@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createIncidentServer } from '../../incident-service/src/server.mjs';
-import { checkPlaywrightAvailability } from '../e2e/two-browser-slice.mjs';
+import { checkPlaywrightAvailability, chromiumLaunchOptions } from '../e2e/two-browser-slice.mjs';
 
 test('clean two-browser demo: drone, marker, targeted message and reconnect recovery', async (t) => {
   const check = await checkPlaywrightAvailability();
@@ -17,7 +17,7 @@ test('clean two-browser demo: drone, marker, targeted message and reconnect reco
       return response.json();
     };
     const incident = await post('/v1/incidents', { title: 'Synthetic demo', ownerName: 'Owner' });
-    browser = await check.pw.chromium.launch({ headless: true });
+    browser = await check.pw.chromium.launch(chromiumLaunchOptions());
     const pageA = await (await browser.newContext()).newPage();
     const pageB = await (await browser.newContext()).newPage();
     for (const [page, name] of [[pageA, 'Crew A'], [pageB, 'Crew B']]) {
@@ -88,7 +88,7 @@ test('failed initial snapshot clears session and does not start a stream on onli
     const origin = `http://${host}:${port}`;
     const response = await fetch(`${origin}/v1/incidents`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Join failure', ownerName: 'Owner' }) });
     const incident = await response.json();
-    browser = await check.pw.chromium.launch({ headless: true });
+    browser = await check.pw.chromium.launch(chromiumLaunchOptions());
     const page = await browser.newPage();
     let streamRequests = 0;
     page.on('request', (request) => { if (request.url().includes('/stream?')) streamRequests++; });

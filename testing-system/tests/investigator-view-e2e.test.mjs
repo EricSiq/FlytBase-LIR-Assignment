@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createIncidentServer } from '../../incident-service/src/server.mjs';
 import { buildImportPayloadFromCase, importFindingToIncident } from '../src/defect-import.mjs';
-import { checkPlaywrightAvailability } from '../e2e/two-browser-slice.mjs';
+import { checkPlaywrightAvailability, chromiumLaunchOptions } from '../e2e/two-browser-slice.mjs';
 
 test('investigator view enforces owner auth, renders all 4 verdicts and evidence, and preserves participant workflow in Chromium', async (t) => {
   const pwCheck = await checkPlaywrightAvailability();
@@ -15,7 +15,7 @@ test('investigator view enforces owner auth, renders all 4 verdicts and evidence
   }
   let browser;
   try {
-    browser = await pwCheck.pw.chromium.launch({ headless: true });
+    browser = await pwCheck.pw.chromium.launch(chromiumLaunchOptions());
   } catch (err) {
     t.skip(`Chromium unavailable: ${err?.message ?? 'launch-failed'}`);
     return;
@@ -105,8 +105,10 @@ test('investigator view enforces owner auth, renders all 4 verdicts and evidence
     const page = await context.newPage();
     const presetRequests = [];
     page.on('request', (request) => { if (new URL(request.url()).pathname === '/demo/join-presets') presetRequests.push(request.url()); });
-    await page.goto(base, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${base}/#incident=${inc.incidentId}`, { waitUntil: 'domcontentloaded' });
     await page.locator('a[href="#investigator-heading"]').waitFor();
+    assert.equal(await page.locator('#investigator-incident-id').inputValue(), inc.incidentId);
+    assert.equal(await page.locator('#investigator-token').inputValue(), '');
     assert.equal(await page.locator('meta[name="demo-join-presets"]').getAttribute('content'), 'disabled');
     assert.equal(presetRequests.length, 0, 'normal UI must not request disabled demo presets');
 
@@ -125,6 +127,7 @@ test('investigator view enforces owner auth, renders all 4 verdicts and evidence
     await page.fill('#investigator-token', inc.ownerToken);
     await page.click('#investigator-load-btn');
     await page.waitForSelector('#investigator-table');
+    await page.locator('.governance-drawer > summary').click();
     const positionPanel = page.locator('section[aria-labelledby="position-receipt-heading"]');
     await positionPanel.locator('input[name="participantId"]').fill(joined.participantId);
     await positionPanel.getByRole('button', { name: 'Capture position receipts' }).click();
@@ -157,6 +160,11 @@ test('investigator view enforces owner auth, renders all 4 verdicts and evidence
     assert.match(await replayPanel.innerText(), /WGS84 \(degrees\)/);
     assert.match(await replayPanel.innerText(), /worker ready/);
     await replayPanel.getByRole('table', { name: 'Generated samples reached so far (not a flight log)' }).waitFor();
+    const contextDisclosure = page.locator('.finding-context').first();
+    await contextDisclosure.locator('summary').click();
+    const nextPoll = page.waitForResponse((response) => response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/synthetic-replay'));
+    await nextPoll;
+    assert.equal(await contextDisclosure.evaluate((node) => node.open), true, 'polling must preserve open finding context');
     await replayPanel.getByRole('button', { name: '2x speed' }).click();
     await replayPanel.locator('[role="status"]', { hasText: 'speed 2x' }).waitFor();
     assert.match(await replayPanel.innerText(), /speed 2x/);
@@ -189,17 +197,19 @@ test('investigator view enforces owner auth, renders all 4 verdicts and evidence
     const evaluationGate = new Promise((resolve) => { releaseEvaluation = resolve; });
     await page.route('**/evaluation-status', async (route) => { await evaluationGate; await route.continue(); }, { times: 1 });
     await evalPanel.getByRole('button', { name: 'Check evaluation status' }).click();
+    await page.locator('#responder-tab').click();
     await page.locator('#join-form input[name="participantName"]').focus();
     releaseEvaluation();
-    await evalPanel.getByRole('status').waitFor();
+    await page.waitForFunction(() => !document.querySelector('.eval-status-btn')?.disabled);
     assert.equal(await page.locator('#join-form input[name="participantName"]').evaluate((el) => el === document.activeElement), true, 'async completion must not steal focus');
+    await page.locator('#investigator-tab').click();
     let releaseInternalFocus;
     const internalFocusGate = new Promise((resolve) => { releaseInternalFocus = resolve; });
     await page.route('**/evaluation-status', async (route) => { await internalFocusGate; await route.continue(); }, { times: 1 });
     await evalPanel.getByRole('button', { name: 'Check evaluation status' }).click();
     await page.locator('#comparison-form select[name="left"]').focus();
     releaseInternalFocus();
-    await evalPanel.getByRole('status').waitFor();
+    await page.waitForFunction(() => !document.querySelector('.eval-status-btn')?.disabled);
     assert.equal(await page.locator('#comparison-form select[name="left"]').evaluate((el) => el === document.activeElement), true, 'async rerender must preserve focus inside investigator');
     assert.match(await replayPanel.innerText(), /synthetic-replay-sample-/);
     await page.locator('.evidence-toggle-btn[data-finding-id="f-toy-window"]').click();
@@ -212,7 +222,8 @@ test('investigator view enforces owner auth, renders all 4 verdicts and evidence
       assert.ok(tableText.includes(expected), `Missing ${expected}`);
     }
     const contextBox = page.locator('tr', { hasText: 'f-fail-imported' }).locator('.finding-context');
-    await contextBox.locator('summary').click();
+    if (!(await contextBox.evaluate((node) => node.open))) await contextBox.locator('summary').click();
+    await contextBox.locator('dd').first().waitFor({ state: 'visible' });
     assert.match(await contextBox.innerText(), /marker-defect/);
     assert.match(await contextBox.innerText(), /run-import-e2e/);
     assert.match(await contextBox.innerText(), /Reproduction/);
@@ -307,6 +318,7 @@ test('investigator view enforces owner auth, renders all 4 verdicts and evidence
     assert.equal(await page.locator('#investigator-table').count(), 0, 'stale response must not restore previous scope');
 
     // Participant workflow still works
+    await page.locator('#responder-tab').click();
     await page.fill('#join-form input[name="incidentId"]', inc.incidentId);
     await page.fill('#join-form input[name="inviteToken"]', inc.inviteToken);
     await page.fill('#join-form input[name="participantName"]', 'Crew B');

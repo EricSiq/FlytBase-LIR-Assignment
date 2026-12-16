@@ -44,11 +44,18 @@ function writeBlockedFinding({
 
 async function launchChromiumSafely(pw) {
   try {
-    return { ok: true, browser: await pw.chromium.launch({ headless: true }) };
+    return { ok: true, browser: await pw.chromium.launch(chromiumLaunchOptions()) };
   } catch (err) {
     const msg = String(err?.message ?? 'launch-error').split(/\r?\n/)[0].slice(0, 160);
     return { ok: false, reason: `chromium-launch-failed:${msg}` };
   }
+}
+
+// Optional local Chrome override for offline demo rehearsals. CI uses the
+// Playwright-pinned browser unless explicitly configured.
+export function chromiumLaunchOptions() {
+  const executablePath = process.env.LIR_CHROMIUM_EXECUTABLE;
+  return executablePath ? { headless: true, executablePath } : { headless: true };
 }
 
 /**
@@ -57,7 +64,7 @@ async function launchChromiumSafely(pw) {
 export async function checkPlaywrightAvailability(pwModuleUrl = pathToFileURL(fileURLToPath(new URL('../../generator/node_modules/playwright/index.mjs', import.meta.url))).href) {
   try {
     const pw = await import(pwModuleUrl);
-    const exePath = pw.chromium.executablePath();
+    const exePath = process.env.LIR_CHROMIUM_EXECUTABLE || pw.chromium.executablePath();
     if (!exePath || !existsSync(exePath)) {
       return { available: false, reason: `chromium-executable-missing:${exePath || 'unknown'}` };
     }

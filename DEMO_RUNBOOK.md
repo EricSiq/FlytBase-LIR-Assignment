@@ -34,7 +34,7 @@ node incident-service/src/demo.mjs
 
 The printed URL is accessible only on this machine. This is a local demonstration setup, not a production or public deployment; missing simulator or video dependencies remain visible as unavailable rather than being treated as live.
 
-For the quickest setup, open the printed URL and use the prefilled **Crew A** participant, then select **Join Incident**. In a second browser profile or private window, open the same URL, select **Crew B**, and join. The choices share one disposable synthetic incident; **Drone operator** is a third option. Select **Manual entry** to use other credentials. The presets are available only from this explicit loopback demo launcher and are reset when it stops. The preset endpoint exposes the synthetic invite token to local clients, so use this convenience mode only for disposable demo data.
+For the quickest setup, open the responder intake URL and use the prefilled **Crew A** participant, then select **Join Incident**. Select **Fill participant details** to restore the selected preset after editing. In a second browser profile or private window, open the same URL, select **Crew B**, and join. The choices share one disposable synthetic incident; **Drone operator** is a third option. Select **Manual entry** to use other credentials. The presets are available only from an explicit loopback demo launcher and are reset when it stops. The preset endpoint exposes the synthetic invite token to local clients, so use this convenience mode only for disposable demo data.
 
 In terminal 2, use the printed address. The commands below keep tokens in that terminal's memory; avoid sharing terminal output.
 

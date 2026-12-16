@@ -8,6 +8,7 @@ import { createIncidentServer } from '../../incident-service/src/server.mjs';
 import { createDemoStreaming } from '../../incident-service/src/outbox-stream.mjs';
 import { getDemoSpans } from '../../incident-service/src/telemetry.mjs';
 import { createPostgresDomainStore, migratePostgresDomainStore } from '../../incident-service/src/postgres-domain-store.mjs';
+import { waitForPostgresContainer } from './helpers/postgres-ready.mjs';
 
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 25000, stdio: ['pipe', 'pipe', 'pipe'] });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -28,9 +29,7 @@ test('Kafka relay and durable consumer recover after restarts without duplicatin
       '-e', 'KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT', '-e', 'KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:9093',
       '-e', 'KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1', '-e', 'KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1', '-e', 'KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1', '-e', 'KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0',
       'apache/kafka:3.9.1'); kafkaOwned = true;
-    let pgReady = false;
-    for (let i=0; i<100; i++) { try { if (docker('logs', pgName).includes('PostgreSQL init process complete')) { pgReady = true; break; } } catch {} await sleep(250); }
-    assert.equal(pgReady, true);
+    await waitForPostgresContainer(pgName);
     const pgPort = Number(docker('port', pgName, '5432/tcp').trim().split(':').at(-1));
     const postgresUrl = `postgres://postgres:isolated-test-only@127.0.0.1:${pgPort}/lir_test_kafka`;
     service = createIncidentServer({ INCIDENT_STORE_MODE: 'postgres', INCIDENT_PG_ALLOW_ISOLATED: '1', INCIDENT_PG_URL: postgresUrl });

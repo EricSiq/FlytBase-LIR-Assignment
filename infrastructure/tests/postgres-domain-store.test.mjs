@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createPostgresDomainStore, migratePostgresDomainStore } from '../../incident-service/src/postgres-domain-store.mjs';
+import { waitForPostgresContainer } from './helpers/postgres-ready.mjs';
 
 const { Pool } = createRequire(new URL('../../incident-service/package.json', import.meta.url))('pg');
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 25000, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -16,12 +17,7 @@ test('normalized domain transactions isolate revisions, roll back and persist', 
   try {
     docker('run', '-d', '--rm', '--name', name, '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=isolated-test-only', '-e', 'POSTGRES_DB=lir_test_domain', 'postgis/postgis:16-3.4');
     owned = true;
-    let ready = false;
-    for (let i = 0; i < 100; i++) {
-      try { if (docker('logs', name).includes('PostgreSQL init process complete')) { ready = true; break; } } catch {}
-      await sleep(250);
-    }
-    assert.equal(ready, true, 'Postgres did not become ready');
+    await waitForPostgresContainer(name);
     const port = Number(docker('port', name, '5432/tcp').trim().split(':').at(-1));
     const connectionString = `postgres://postgres:isolated-test-only@127.0.0.1:${port}/lir_test_domain`;
     pool = new Pool({ connectionString });

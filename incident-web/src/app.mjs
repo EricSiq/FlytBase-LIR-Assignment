@@ -5,6 +5,32 @@ import { applyMarkerEvent, applyMessageEvent, applyMessageReceipt, applyMessageA
 import { DEMO_PRESETS } from '../../generator/src/demo-presets.mjs';
 
 const root = document.getElementById('app');
+// Workspace navigation is outside the frequently re-rendered responder view.
+// Switching views preserves in-progress forms and never changes authorization.
+const workspaceTabs = [
+  { tab: document.getElementById('responder-tab'), panel: document.getElementById('responder-workspace') },
+  { tab: document.getElementById('investigator-tab'), panel: document.getElementById('investigator-workspace') },
+];
+function selectWorkspace(index, focus = false) {
+  workspaceTabs.forEach(({ tab, panel }, i) => {
+    const selected = i === index;
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    panel.hidden = !selected;
+    if (selected && focus) tab.focus();
+  });
+}
+workspaceTabs.forEach(({ tab }, index) => {
+  tab.addEventListener('click', (event) => { event.preventDefault(); selectWorkspace(index); });
+  tab.addEventListener('keydown', (event) => {
+    if (event.key === ' ') { event.preventDefault(); selectWorkspace(index, true); return; }
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? 1
+      : ['ArrowLeft', 'ArrowRight'].includes(event.key) ? 1 - index : null;
+    if (next === null) return;
+    event.preventDefault();
+    selectWorkspace(next, true);
+  });
+});
 const investigatorView = mountInvestigatorView({
   container: document.getElementById('investigator-view'),
   fetchFindings: fetchIncidentFindings,
@@ -18,6 +44,17 @@ const investigatorView = mountInvestigatorView({
   createPositionReceiptWindow,
   fetchPositionReceiptAdvisory,
 });
+// A demo link may prefill the public incident ID. Never read credentials
+// from the URL, and leave the owner token blank.
+function applyIncidentLink() {
+  const linkedIncident = new URLSearchParams(location.hash.slice(1)).get('incident');
+  if (linkedIncident && /^inc-[a-f0-9]{16}$/.test(linkedIncident)) {
+    investigatorView.setIncidentId(linkedIncident, { replace: true });
+    selectWorkspace(1);
+  }
+}
+applyIncidentLink();
+window.addEventListener('hashchange', applyIncidentLink);
 const samplePlayer = createSyntheticVideoPlayer({ panel: document.getElementById('synthetic-video-panel'), video: document.getElementById('synthetic-video'), status: document.getElementById('synthetic-video-status') });
 let view = createInitialViewState();
 let activeToken = null;
@@ -280,14 +317,24 @@ function render() {
       quickSelect.append(option);
     });
     quickSelect.value = quickJoinSelection;
-    bindOnce(quickSelect, 'change', () => {
-      quickJoinSelection = quickSelect.value;
+    const fillDemoParticipant = () => {
       const preset = quickJoinPresets[Number(quickJoinSelection)];
       if (quickJoinSelection === '' || !preset) return;
       form.elements.incidentId.value = preset.incidentId;
       form.elements.inviteToken.value = preset.inviteToken;
       form.elements.participantName.value = preset.participantName;
+      const status = document.getElementById('quick-join-status');
+      if (status) status.textContent = `Details filled for ${preset.label}. Review them, then join the incident.`;
+    };
+    bindOnce(quickSelect, 'change', () => {
+      quickJoinSelection = quickSelect.value;
+      const fill = document.getElementById('quick-join-fill');
+      if (fill) fill.disabled = quickJoinSelection === '';
+      fillDemoParticipant();
     });
+    const fill = document.getElementById('quick-join-fill');
+    if (fill) fill.disabled = quickJoinSelection === '';
+    bindOnce(fill, 'click', fillDemoParticipant);
     if (!quickJoinInitialized && !form.elements.incidentId.value && !form.elements.inviteToken.value && !form.elements.participantName.value) {
       quickJoinInitialized = true;
       quickJoinSelection = '0';

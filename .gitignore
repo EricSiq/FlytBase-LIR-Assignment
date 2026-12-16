@@ -46,6 +46,7 @@ desktop.ini
 *.md
 !/DEMO_RUNBOOK.md
 !/DesignDoc.md
+!/DecisionsPlanned.md
 !/README.md
 !/SECURITY.md
 !/SUBMISSION_DRAFT.md

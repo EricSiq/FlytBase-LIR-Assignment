@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkPlaywrightAvailability } from './two-browser-slice.mjs';
+import { checkPlaywrightAvailability, chromiumLaunchOptions } from './two-browser-slice.mjs';
 import { evaluateVideoFeedCase } from '../src/oracle-slice.mjs';
 
 /** Isolated, synthetic media probe. It does not exercise incident-product video. */
@@ -34,7 +34,7 @@ export async function runSyntheticVideoProbe({ pwModuleUrl } = {}) {
       res.end(data);
     });
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-    try { browser = await check.pw.chromium.launch({ headless: true }); }
+    try { browser = await check.pw.chromium.launch(chromiumLaunchOptions()); }
     catch { return { status: 'BLOCKED', reason: 'chromium-launch-failed' }; }
     const page = await browser.newPage();
     const origin = `http://127.0.0.1:${server.address().port}/${token}`;

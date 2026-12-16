@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createIncidentServer } from '../../incident-service/src/server.mjs';
-import { runTwoBrowserSlice, runTwoBrowserOlderPositionReconnectCase, checkPlaywrightAvailability } from './two-browser-slice.mjs';
+import { runTwoBrowserSlice, runTwoBrowserOlderPositionReconnectCase, checkPlaywrightAvailability, chromiumLaunchOptions } from './two-browser-slice.mjs';
 import { buildImportPayloadFromCase, importFindingToIncident } from '../src/defect-import.mjs';
 import { createDemoRunManifest } from '../src/demo-run-manifest.mjs';
 
@@ -34,7 +34,10 @@ if (process.env.LIR_COMPOSE_DEMO === '1') {
   Object.assign(targetEnv, { INCIDENT_STORE_MODE: process.env.LIR_COMPOSE_STORE_MODE ?? 'postgres', INCIDENT_PG_ALLOW_ISOLATED: '1',
     INCIDENT_PG_URL: process.env.INCIDENT_PG_URL, INCIDENT_KAFKA_BROKER: process.env.INCIDENT_KAFKA_BROKER });
 }
-const targetServer = createIncidentServer(targetEnv);
+// Only the explicitly served synthetic demo exposes participant intake presets.
+// The owner token stays in the terminal cheat sheet and never enters this object.
+const demoJoinIncident = {};
+const targetServer = createIncidentServer(targetEnv, { enableDemoJoinPresets: serveMode, demoJoinIncident });
 
 function cleanup() {
   rmSync(root, { recursive: true, force: true });
@@ -48,6 +51,7 @@ try {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ title: 'Synthetic Defect Demo Findings', ownerName: 'Demo Owner' }),
   })).json();
+  Object.assign(demoJoinIncident, { incidentId: created.incidentId, inviteToken: created.inviteToken });
   // Capture two actual authenticated service receipts; no physical device or
   // source telemetry sequence is inferred from these generated positions.
   const joinedResponse = await fetch(`${baseUrl}/v1/incidents/${created.incidentId}/join`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ inviteToken: created.inviteToken, participantName: 'Synthetic observer' }) });
@@ -147,10 +151,10 @@ try {
     success &&= streamOk && replayOk;
     const browserCheck = await checkPlaywrightAvailability();
     if (!browserCheck.available) throw new Error('compose-browser-unavailable');
-    const browser = await browserCheck.pw.chromium.launch({ headless: true });
+    const browser = await browserCheck.pw.chromium.launch(chromiumLaunchOptions());
     try {
       const page = await browser.newPage();
-      await page.goto(baseUrl);
+      await page.goto(`${baseUrl}/#incident=${encodeURIComponent(created.incidentId)}`);
       await page.fill('#investigator-incident-id', created.incidentId);
       await page.fill('#investigator-token', created.ownerToken);
       await page.click('#investigator-load-btn');
@@ -171,6 +175,7 @@ try {
       if (!(await drill.innerText()).includes('abstained')) throw new Error('compose-ui-expected-abstention');
       await page.getByRole('button', { name: 'Run toy example' }).click();
       await page.getByRole('table', { name: 'Fixture feature contributions' }).waitFor();
+      await page.locator('.governance-drawer > summary').click();
       const receiptPanel = page.locator('section[aria-labelledby="position-receipt-heading"]');
       await receiptPanel.getByLabel('Existing receipt evidence ID').fill(observerWindow.evidenceId);
       await receiptPanel.getByRole('button', { name: 'Check existing receipt advisory' }).click();
@@ -199,7 +204,8 @@ try {
     process.exitCode = 1;
   } else if (serveMode) {
     console.log('\n--- Demo Cheat Sheet (keep token private) ---');
-    console.log(`Investigator UI URL: ${baseUrl}`);
+    console.log(`Responder intake URL: ${baseUrl}/`);
+    console.log(`Investigator UI URL: ${baseUrl}/#incident=${encodeURIComponent(created.incidentId)}`);
     console.log(`Incident ID: ${created.incidentId}`);
     console.log(`Participant invite token (synthetic demo only): ${created.inviteToken}`);
     console.log(`Synthetic observation participant: ${observer.participantId}`);

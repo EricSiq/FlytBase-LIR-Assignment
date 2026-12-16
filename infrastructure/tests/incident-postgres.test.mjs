@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createIncidentServer } from '../../incident-service/src/server.mjs';
+import { waitForPostgresContainer } from './helpers/postgres-ready.mjs';
 
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 20000, stdio: ['pipe', 'pipe', 'pipe'] });
 
@@ -12,12 +13,7 @@ test('incident service commits state and redacted outbox to isolated PostgreSQL 
   try {
     docker('run', '-d', '--rm', '--name', name, '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=isolated-test-only', '-e', 'POSTGRES_DB=lir_test_integrated', 'postgis/postgis:16-3.4');
     owned = true;
-    let ready = false;
-    for (let i = 0; i < 60; i++) {
-      try { if (docker('logs', name).includes('PostgreSQL init process complete')) { docker('exec', name, 'pg_isready', '-U', 'postgres'); ready = true; break; } } catch { /* still starting */ }
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-    assert.equal(ready, true);
+    await waitForPostgresContainer(name);
     const port = Number(docker('port', name, '5432/tcp').trim().split(':').at(-1));
     const env = { INCIDENT_STORE_MODE: 'postgres', INCIDENT_PG_ALLOW_ISOLATED: '1', INCIDENT_PG_URL: `postgres://postgres:isolated-test-only@127.0.0.1:${port}/lir_test_integrated` };
     service = createIncidentServer(env);

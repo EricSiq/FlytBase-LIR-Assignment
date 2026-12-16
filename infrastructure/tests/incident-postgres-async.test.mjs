@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createIncidentServer } from '../../incident-service/src/server.mjs';
+import { waitForPostgresContainer } from './helpers/postgres-ready.mjs';
 
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -13,9 +14,7 @@ test('async PostgreSQL manager commits scoped lifecycle and reviews, recovers af
   let owned = false, service, competing;
   try {
     docker('run', '-d', '--rm', '--name', name, '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=isolated-test-only', '-e', 'POSTGRES_DB=lir_test_async', 'postgis/postgis:16-3.4'); owned = true;
-    let ready = false;
-    for (let i=0; i<100; i++) { try { if (docker('logs', name).includes('PostgreSQL init process complete')) { ready = true; break; } } catch {} await sleep(250); }
-    assert.equal(ready, true);
+    await waitForPostgresContainer(name);
     const port = Number(docker('port', name, '5432/tcp').trim().split(':').at(-1));
     const env = { INCIDENT_STORE_MODE: 'postgres-async', INCIDENT_PG_ALLOW_ISOLATED: '1', INCIDENT_TOY_ML_ENABLED: '1', INCIDENT_PG_URL: `postgres://postgres:isolated-test-only@127.0.0.1:${port}/lir_test_async` };
     service = createIncidentServer(env);

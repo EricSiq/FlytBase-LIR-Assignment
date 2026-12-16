@@ -1,29 +1,47 @@
-# Live Incident Response — Design Overview
+# Live Incident Response — Full-Length Design
 
-## Goal and boundaries
+## Purpose and scope
 
-The local prototype helps authorized responders share a consistent incident picture and inspect how the product behaves when updates arrive late or connections break. It supports scoped messages, shared point markers, simulated positions and reconnect catch-up. It does not control aircraft or provide a live camera feed. All demonstration data is synthetic.
+This project demonstrates how a small response team can share incident context through unreliable connections and how an investigator can verify the resulting product behavior. Responders exchange audience-scoped messages, place shared markers, view simulated positions and recover authorized updates after reconnecting. An owner can compare healthy and defective runs, inspect evidence and record a review.
 
-## Architecture
+The system is a local synthetic demonstration. It does not command aircraft, provide a live camera feed, establish physical device identity or support emergency operations. Real flight-log ingestion is disabled. Map and freshness tolerances require responder validation.
 
-The incident service owns membership, token checks, ordered events and authorized SSE delivery. The browser retains last-known observations and shows freshness and connection state. A sequence cursor supports recovery. Source time and receipt time have separate meanings; thresholds and map tolerances remain provisional.
+## System design
 
-Versioned contracts validate messages, telemetry and findings. The default JSON store supports a local demo. An opt-in asynchronous PostgreSQL store writes domain changes and redacted outbox events in one transaction, allocating sequence numbers under an incident lock. A polling Kafka relay delivers at least once. The consumer records deduplication and audit rows before committing offsets. A single-manager lease limits the asynchronous demo to one manager. Existing snapshots are not automatically migrated.
+The incident service owns membership, bearer-token authorization, incident state and ordered events. The browser submits actions over HTTP and receives authorized updates over server-sent events. A reconnect cursor supports catch-up; the UI distinguishes last-known data from a live connection. Source timestamps and service receipt times have different meanings. Unbounded clocks cannot establish cross-host freshness.
 
-## Investigator workflow
+Versioned contracts cover messages, telemetry, findings, advisory inputs and chart data. Server-side checks enforce incident and audience scope independently of UI highlighting. The responder workspace and owner investigator view share an incident context while keeping owner credentials out of URLs.
 
-The testing harness drives isolated Chromium sessions and compares observations against requirement-linked deterministic checks. PASS and FAIL need evidence. INCONCLUSIVE indicates missing or uncertain evidence, and BLOCKED indicates an unavailable capability. The owner view imports findings and bounded evidence, verifies local SHA-256 digests on read, compares healthy and defective cases, and appends non-destructive review notes.
+The default JSON store supports a lightweight local demo. The opt-in asynchronous PostgreSQL adapter persists incident changes and redacted outbox entries in a transaction, with per-incident revision and sequence controls. It uses a single-manager lease and does not automatically migrate existing JSON snapshots. A legacy synchronous PostgreSQL bridge also exists and can block the event loop. The asynchronous adapter is still a single-manager demo architecture.
 
-The optional model investigator uses a scoped tool broker. Its conclusions are not independently blind. Local hashes detect byte changes relative to supplied digests and do not authenticate provenance. T5.3 and T5.5 remain blocked pending independent review.
+## Audit delivery and recovery
 
-## Advisory and replay
+A polling relay publishes outbox records to local Kafka. A consumer persists deduplication and audit state before committing offsets. A crash between publish and marking a row can cause redelivery, so consumers must tolerate duplicates. Per-incident ordering is preserved by the relay's pending-row selection. Poison records and quarantine have bounded handling; operators must inspect degraded status and resolve failures. This is at-least-once delivery, not global exactly-once processing.
 
-The local Python advisory loads pinned toy JSON parameters and reports uncalibrated raw-log-odds contributions. The UI displays a chart and table separately from the deterministic verdict. Unsupported windows abstain. Server-recorded position receipts describe session aliases and receipt order, not hardware identity or source continuity.
+Request, persistence, relay and consumer spans carry locally generated W3C trace context. The in-process exporter retains bounded identifiers and span names without incident payloads. The owner view exposes streaming status when enabled. Local Kafka and the in-process exporter do not provide production transport security or a durable external tracing system.
 
-Generated replay runs in a restricted non-root Docker worker with network disabled and resource limits. Points use WGS84 degrees and relative time; gaps are not interpolated. Real .ulg ingestion is disabled. V4 is unapproved for training and v5 remains unreviewed research.
+## Evidence-driven product testing
 
-## Verification and trade-offs
+The testing harness drives separate Chromium sessions and checks observed behavior against requirement-linked rules. PASS and FAIL require evidence; INCONCLUSIVE means evidence is insufficient or uncertain, and BLOCKED means a capability is unavailable. Healthy and defective marker and reconnect-position cases make the distinction visible.
 
-The runbook covers contract, service, web, Chromium, Python and PostgreSQL/Kafka checks and the isolated Compose launcher. Skips must be reported separately. The demo uses a loopback bearer-token model, local storage and plaintext local Kafka. Production work includes enterprise identity, encrypted transport, independently authenticated provenance, retention and recovery policies, operational load tests and responder validation.
+The owner imports finding artifacts with a finalized manifest and bounded evidence. The service checks incident and run binding and SHA-256 digests, then rechecks retained bytes on read. The investigator can compare cases, inspect escaped JSON and append non-destructive review notes. Closure revokes active evidence access. Local hashes establish consistency with supplied bytes, not authenticated origin.
 
-See [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md) for reproduction and [SECURITY.md](SECURITY.md) for defense-in-depth controls and limits.
+An optional model investigator uses a scoped tool broker and bounded execution. Its result remains evidence-dependent. Independent blind evaluation is not established; T5.3/T5.5 remain blocked pending review.
+
+## Explainable advisory
+
+The local Python service loads pinned toy JSON parameters after a digest check. A scoped broker accepts server-issued observation windows tied to an incident and session alias. Position receipts use a single process's monotonic clock; they do not prove device identity or continuous source observations. Unsupported evidence, missing scope or service failure produces abstention or an unavailable state.
+
+The investigator sees the model version, features and signed raw-log-odds contributions in a chart and semantic table. The score is uncalibrated and is separate from the deterministic verdict. A fixed toy example illustrates the explanation independently of captured evidence. Grouped fixture evaluation exercises fitting and reporting logic without establishing real predictive performance.
+
+## Replay and data governance
+
+Generated replay runs through a bounded Python worker in a non-root Docker container with no network, a read-only filesystem and dropped capabilities. Points use WGS84 degrees and relative offsets; gaps are not interpolated. Playback is labeled synthetic. Real .ulg ingestion requires rights and privacy clearance and is unavailable.
+
+The v4 dataset remains unapproved for training because lineage and review evidence are incomplete. v5 manifests and reviewer packets support offline research checks. Local digests and caller-provided scope do not prove provenance. v5 remains research-only; independent security review, human adjudication, ownership and release approval remain open.
+
+## Verification and operation
+
+The integrated launcher starts an isolated demo and prints a loopback URL and private access instructions. It supports responder activity, controlled findings, evidence inspection, advisory or abstention, audit status and generated replay. The lightweight launcher uses JSON storage and has no streaming status. See the [demo runbook](DEMO_RUNBOOK.md) for prerequisites, commands and cleanup.
+
+Verification covers contracts, service and browser UI, Chromium end-to-end checks, Python helpers, Docker isolation and PostgreSQL/Kafka recovery. Report skipped tests separately. Production readiness would require enterprise identity, encrypted transport, authenticated artifact provenance, operational load and recovery testing, validated timing tolerances and independent review. See [security boundaries](SECURITY.md) and [technical decisions](DecisionsPlanned.md).
