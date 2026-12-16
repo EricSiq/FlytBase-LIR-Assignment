@@ -41,20 +41,20 @@ tmp/
 Thumbs.db
 desktop.ini
 
-# Internal planning, audit and session working documents (tracked files remain tracked)
-/HANDOFF_CONTEXT.md
-/ExecutionLog.md
-/AIdecisions.md
-/DecisionModelAssessment.md
-/DecisionsPlanned.md
-/FOUR_ASPECT_AUDIT.md
-/FOUR_ASPECT_IMPLEMENTATION_PLAN.md
-/P0_BASELINE_AND_CONTRACTS.md
-/P2_DATASET_AUDIT_AND_LABEL_CONTRACT.md
-/V5_CAMPAIGN_SPEC.md
-/V5_HUMAN_REVIEW_PACKAGE.md
-/V5_SYNTHETIC_PILOT_PLAN.md
-/generator/docs/GENERATOR_HANDOFF.md
-/generator/docs/GENERATOR_PLAN.md
-/generator/docs/DataGeneratorTask.md
-/generator/docs/IMPLEMENTATION_AUDIT.md
+
+# Markdown is private by default. Only published guides are included.
+*.md
+!/DEMO_RUNBOOK.md
+!/DesignDoc.md
+!/README.md
+!/SECURITY.md
+!/SUBMISSION_DRAFT.md
+!/foundation/README.md
+!/generator/README.md
+!/incident-service/DRONE_DEMO.md
+!/infrastructure/postgres/README.md
+!/ml-engine/INTEGRATION_FOUNDATIONS.md
+!/ml-engine/README.md
+!/requirements.md
+!/testing-system/README.md
+!/testing-system/fixtures/recorded-gptoss-position/README.md

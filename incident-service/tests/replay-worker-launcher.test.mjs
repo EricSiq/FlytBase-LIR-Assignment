@@ -22,6 +22,23 @@ function makeFakeChild() {
   return child;
 }
 
+test('replay worker capacity is bounded and released after cleanup', async () => {
+  const children = [];
+  const options = {
+    spawnDocker: () => { const child = makeFakeChild(); children.push(child); return child; },
+    execDocker: async (args) => args[0] === 'ps' ? { status: 0, stdout: '' } : { status: 1 },
+  };
+  const requests = Array.from({ length: 4 }, () => launchReplayWorker({ test: true }, options));
+  assert.equal((await launchReplayWorker({ test: true }, options)).error, 'replay-worker-capacity');
+  assert.equal(children.length, 4);
+  for (const child of children) child.emit('close', 1);
+  await Promise.all(requests);
+  const next = launchReplayWorker({ test: true }, options);
+  assert.equal(children.length, 5);
+  children[4].emit('close', 1);
+  await next;
+});
+
 test('validateReplayWorkerResponse rejects malformed, error, and invalid-coordinate payloads', () => {
   assert.equal(validateReplayWorkerResponse('{bad json').error, 'replay-worker-malformed-output');
   assert.equal(validateReplayWorkerResponse(JSON.stringify({ ok: false, error: 'source-unavailable' })).error, 'replay-worker-source-unavailable');

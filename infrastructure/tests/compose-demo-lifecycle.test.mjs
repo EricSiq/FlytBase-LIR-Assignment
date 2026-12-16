@@ -26,6 +26,7 @@ test('interactive Compose demo shuts down its service and removes owned temporar
     const result = await done;
     assert.equal(result.code, 0, `launcher exited ${result.code ?? result.signal}`);
     assert.ok(root, 'interactive launcher did not reach readiness');
+    assert.match(output, /Participant invite token \(synthetic demo only\): [A-Za-z0-9._-]+/);
     assert.equal(existsSync(root), false, 'owned temporary data was not removed');
     assert.match(output, /Network lir-demo-[a-f0-9]+_default Removed/);
   } finally { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill(); }

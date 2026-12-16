@@ -53,37 +53,31 @@ export function createSyntheticReplay({ now = () => performance.now() } = {}) {
 export function createWorkerBackedReplay({ launchWorker = launchReplayWorker, now = () => performance.now(), fixtureId = 'synthetic-demo-track-1' } = {}) {
   const clock = createReplayClock(now);
   let queue = Promise.resolve();
+  let pending = 0;
+  const unavailable = (reason) => ({
+    ok: false, status: 503,
+    body: { error: 'replay-worker-unavailable', reason, workerStatus: 'unavailable', sourceType: 'synthetic',
+      clockDomain: 'relative-replay', sourceUtcMs: null, clockUncertaintyMs: null },
+  });
   const enqueue = (fn) => {
+    if (pending >= 4) return Promise.resolve(unavailable('replay-queue-full'));
+    pending += 1;
     const run = queue.then(fn, fn);
-    queue = run.catch(() => {});
-    return run;
+    const settled = run.finally(() => { pending -= 1; });
+    queue = settled.catch(() => {});
+    return settled;
   };
   async function runWithClock(mutate) {
     const saved = clock.snapshotState();
     mutate();
     const { positionMs, playing, speed } = clock.state();
-    const workerRes = await launchWorker({
-      schemaVersion: 1,
-      sourceType: 'synthetic',
-      fixtureId,
-      samples: SAMPLES,
-      elapsedMs: positionMs,
-    });
-    if (!workerRes.ok) {
+    let workerRes;
+    try {
+      workerRes = await launchWorker({ schemaVersion: 1, sourceType: 'synthetic', fixtureId, samples: SAMPLES, elapsedMs: positionMs });
+    } catch { workerRes = { ok: false, error: 'replay-worker-failed' }; }
+    if (!workerRes?.ok) {
       clock.restoreState(saved);
-      return {
-        ok: false,
-        status: 503,
-        body: {
-          error: 'replay-worker-unavailable',
-          reason: workerRes.error,
-          workerStatus: 'unavailable',
-          sourceType: 'synthetic',
-          clockDomain: 'relative-replay',
-          sourceUtcMs: null,
-          clockUncertaintyMs: null,
-        },
-      };
+      return unavailable(workerRes?.error ?? 'replay-worker-failed');
     }
     return {
       ok: true,

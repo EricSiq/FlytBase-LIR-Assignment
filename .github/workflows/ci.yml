@@ -13,9 +13,6 @@ jobs:
   verify:
     name: Contracts, Service, Web & Testing System
     runs-on: ubuntu-latest
-    env:
-      NODE_NO_WARNINGS: "1"
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,12 +22,25 @@ jobs:
         with:
           node-version: "25"
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install schema validator for cross-language contract tests
+        run: python -m pip install "jsonschema==4.26.0"
+
       - name: Safety & secret hygiene check
         run: |
           if git ls-files '*.env' '*.pem' '*.key' | grep -q .; then
             echo "Tracked secret file detected"
             exit 1
           fi
+
+      - name: Install incident service dependencies
+        run: |
+          npm --prefix incident-service ci --no-audit --no-fund
+          npm --prefix incident-service ls --depth=0
 
       - name: Install generator & Playwright Chromium
         run: |
@@ -69,3 +79,13 @@ jobs:
 
       - name: Run generator tests
         run: npm --prefix generator test
+
+      - name: Run Python foundation tests
+        run: python -B -m unittest discover -s foundation/tests -v
+
+      - name: Run Python ML engine tests
+        working-directory: ml-engine
+        run: python -B -m unittest discover -s tests -v
+
+      - name: Run isolated PostgreSQL, Kafka and Compose integration tests
+        run: node --test --test-concurrency=1 infrastructure/tests/*.test.mjs

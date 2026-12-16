@@ -22,9 +22,12 @@ test('demo launcher starts on loopback and shuts down on quit', async () => {
     assert.equal((await fetch(`${address}/readyz`)).status, 200);
     assert.equal((await fetch(`${address}/demo/join-presets`)).status, 403);
     assert.equal((await fetch(`${address}/demo/join-presets`, { headers: { 'x-demo-request': '1', origin: 'https://example.com' } })).status, 403);
-    const response = await fetch(`${address}/demo/join-presets`, { headers: { 'x-demo-request': '1' } });
+    const [response, concurrent] = await Promise.all(Array.from({ length: 2 }, () =>
+      fetch(`${address}/demo/join-presets`, { headers: { 'x-demo-request': '1' } })));
     assert.equal(response.status, 200);
     const { presets } = await response.json();
+    assert.equal(concurrent.status, 200);
+    assert.deepEqual(await concurrent.json(), { presets });
     assert.equal(presets.length, 3);
     assert.equal(new Set(presets.map((p) => p.incidentId)).size, 1);
     assert.equal(new Set(presets.map((p) => p.participantName)).size, 3);

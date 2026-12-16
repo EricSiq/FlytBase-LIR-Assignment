@@ -1,3 +1,5 @@
+> **Current implementation:** The integrated demo uses scoped incident APIs, owner evidence review, an uncalibrated local toy advisory, opt-in PostgreSQL/Kafka audit flow and isolated generated replay. V4 is unapproved; v5 is research-only; blind evaluation remains blocked. Historical plans and test observations below describe their recorded milestones. See [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md) for current launch and verification commands and [SECURITY.md](SECURITY.md) for limits.
+
 # FlytBase LIR Assignment — Submission Draft (`2026-12-15`)
 
 > **Presentation status:** The current integrated demo uses an opt-in asynchronous PostgreSQL store, Kafka outbox and consumer, a local toy ML advisory, and a Docker-backed synthetic replay worker. v4 is unapproved for training, v5 is research-only, and T5.3/T5.5 remain blocked. Real .ulg ingestion is disabled. Verify current test counts with the commands in DEMO_RUNBOOK.md before submission.
@@ -23,13 +25,13 @@ Live Incident Response (LIR) requires multiple responders to share incident stat
   1. `suppress-marker-for-part-3` → `FAIL` (`marker-missing-in-browser-B`).
   2. `stale-as-live-after-reconnect`: browser observations differ, but the current timestamp oracle returns `INCONCLUSIVE` without a measured clock bound. Earlier FAIL claims predate this correction.
   3. `older-position-overwrites-newer` → `FAIL` (`older-position-overwrote-newer` on reconnect snapshot).
-- **Synthetic fixtures & offline checks:** Schema validation (`7/7`), service lifecycle/auth/restart/atomic-store/demo-launcher (27 passed; one junction test skipped in the latest sandbox run), UI render (`16/16`), `testing-system` (75 passed and 13 skipped in the latest sandbox run; 21/21 focused Chromium tests on the host, including Node `--permission` FS/network denial, `taskkill /T /F` cancellation, encoded canary scrubbing, `evaluateVideoFeedCase` `BLOCKED`/badge-only rejection, and mocked `Gemini`/`Groq` adapters), and `generator` (`50/50`).
+- **Current local verification:** shared-contracts 21/21, incident-service 51/51, incident-web 25/25, testing-system 142/142, generator 54/54, foundation 8/8, ML engine 10/10 and infrastructure 6/6. The final walkthrough also checks Chrome with isolated Compose, PostgreSQL, Kafka and generated replay. Re-run the runbook commands after changes; these counts describe the 16 December local audit.
 
 ### 4. Models, Cost, Flakiness & Next Two Weeks
 - **Provider & GPT-OSS observations (authorized synthetic text-only calls):**
   - `gemini-3.8-flash` live smoke (`12:50:28Z`): `INCONCLUSIVE` (`model-timeout`, `15014 ms`, 1 request). `qwen/qwen3.8-27b` live smoke: `OK` (`378 ms`, `252` tokens, `FAIL`); pair run: `INCONCLUSIVE` (`malformed-model-response`).
   - `openai/gpt-oss-120b` live smoke: `OK` (`696 ms`, `325` tokens, `FAIL`). In the earlier **assisted** pair, GPT-OSS was instructed to call `run_deterministic_check` (`PASS`/`FAIL`, not independent detection). After removing `run_deterministic_check` from `allowedTools` (`usedDeterministicCheckCount: 0`) and adding `allowedObservationTypes`, tool descriptions, and step-budget guidance, GPT-OSS independently chose read-only tools on the marker/stale pair and matched deterministic verdicts: `PASS` (`case-1`, `3` calls, `2304 ms`, `2617` tokens) and `FAIL` (`case-2`, `4` calls, `2260 ms`, `3764` tokens); the fixed `older-position` synthetic pair subsequently returned `PASS`/`FAIL` without the deterministic tool (7 model calls, 5 tool calls). The two cases are not a blind evaluation or evidence of general model accuracy.
-- **Next Two Weeks:** (1) Implement and verify the actual investigator inside an OS-enforced boundary (`T5.3`); Docker availability alone does not establish isolation; (2) Implement isolated media service + decoded-frame video checks (`T2.6`/`T4.4`), strong participant identity and full delivery guarantees (`M-6.4e`), group presets (`M-6.4c`), and `FR-1.5` vs `FR-5.2` policy; (3) Obtain owner sign-off on provisional freshness/map tolerances and expand `T6.1`/`T6.3` soak/a11y coverage.
+- **Next work:** Independently review the deployed investigator boundary, establish measured clock bounds and adjudicate a family-disjoint dataset before reporting model performance. Resolve closed-incident review and map tolerances, and obtain rights and privacy clearance for any real flight log. Extend load and accessibility testing before operational use.
 
 ---
 
@@ -37,15 +39,9 @@ Live Incident Response (LIR) requires multiple responders to share incident stat
 
 All commands run from `c:\Users\erics\Downloads\FlytBase` (PowerShell 5.1, Node `v25.9.0`, Chromium `160.0.8195.19` installed):
 
-1. **Run all four package suites:**
-   ```powershell
-   cd shared-contracts; npm test
-   cd ..\incident-service; npm test
-   cd ..\incident-web; npm test
-   cd ..\testing-system; npm test
-   ```
-   *(Report actual pass, fail and skip counts for the current environment; Chromium and junction checks may be skipped when unavailable.)*
-2. **Run the two controlled defect comparisons:** From the repository root, `node testing-system/e2e/defect-demo.mjs` runs matched healthy/defect marker and participant-position cases and prints retained finding and evidence paths. These are controlled local scenarios.
+1. **Verify locally:** Follow the full package, Python and infrastructure commands in [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md). Use the isolated asynchronous Compose demo for the integrated presentation.
+   Record actual pass, fail and skip counts. A skipped check does not establish success.
+2. **Run the two controlled defect comparisons:** From the repository root, `node testing-system/e2e/defect-investigator-demo.mjs` runs the four controlled cases and cleans temporary data on exit. These are controlled local scenarios.
 3. **Show the investigation:** Use `node testing-system/e2e/recorded-model-demo.mjs` for the labeled historical offline recording and deterministic fallback. The explicitly authorized live Groq command, model limits, and applicable cost warning are in [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md). Model abstentions and provider errors must be shown as they occur.
 
 ---
