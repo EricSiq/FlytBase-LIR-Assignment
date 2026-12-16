@@ -210,19 +210,19 @@ export function renderInvestigatorHtml(state) {
     const isImported = entry?.sourceKind === 'imported-test-artifact';
     const verifiedArtifacts = Array.isArray(entry?.importMetadata?.verifiedArtifacts) ? entry.importMetadata.verifiedArtifacts : [];
     const sourceHtml = isImported
-      ? `<span class="badge badge-live" data-source-kind="imported-test-artifact">Source: Imported test artifact</span><br /><span class="scope-note">Integrity: Local SHA-256 verified bytes only (unauthenticated provenance; run <code>${escapeHtml(entry?.importMetadata?.runId ?? f.runId)}</code>, manifest <code>${escapeHtml(String(entry?.importMetadata?.manifestSha256 ?? '').slice(0, 12))}</code>)</span>`
+      ? `<span class="source-label" data-source-kind="imported-test-artifact">Source: Imported test artifact</span><details class="artifact-provenance"><summary>Integrity details</summary><p>Local SHA-256 verified bytes only (unauthenticated provenance).</p><p>Run <code>${escapeHtml(entry?.importMetadata?.runId ?? f.runId)}</code><br />Manifest <code>${escapeHtml(String(entry?.importMetadata?.manifestSha256 ?? '').slice(0, 12))}</code></p></details>`
       : `<span class="badge badge-unknown" data-source-kind="manual-summary">Source: Manual owner summary</span><br /><span class="scope-note">Unverified summary (no manifest or digest check)</span>`;
     const detailsMap = state.evidenceDetails ?? {};
     const artifactListHtml = verifiedArtifacts.length > 0
-      ? `<div class="scope-note">Verified local artifacts: ${verifiedArtifacts.map((a) => {
+      ? `<div class="artifact-list">${verifiedArtifacts.map((a) => {
         const key = `${f.findingId}::${a.refId}`;
         const detail = detailsMap[key];
         const expanded = Boolean(detail?.expanded);
-        return `<code>${escapeHtml(a.name)}</code> (<code>${escapeHtml(String(a.sha256).slice(0, 12))}</code>) <button type="button" class="evidence-toggle-btn" data-finding-id="${escapeHtml(f.findingId)}" data-ref-id="${escapeHtml(a.refId)}" aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? `Hide evidence: ${escapeHtml(a.refId)}` : `Inspect evidence: ${escapeHtml(a.refId)}`}</button>${renderEvidenceDrilldown(f.findingId, a.refId, detail)}`;
+        return `<div class="artifact-item"><div class="artifact-item-header"><span><code>${escapeHtml(a.name)}</code><small>SHA-256 ${escapeHtml(String(a.sha256).slice(0, 12))}</small></span><button type="button" class="evidence-toggle-btn" data-finding-id="${escapeHtml(f.findingId)}" data-ref-id="${escapeHtml(a.refId)}" aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? `Hide evidence: ${escapeHtml(a.refId)}` : `Inspect evidence: ${escapeHtml(a.refId)}`}</button></div>${renderEvidenceDrilldown(f.findingId, a.refId, detail)}</div>`;
       }).join(' ')}</div>`
       : '';
     if (items.length > 0 || missing.length > 0) {
-      evidenceHtml = (items.length ? `<p class="scope-note">Owner-supplied summaries; not verified against artifact content.</p><ul>${items.map((item) => `<li><code>${escapeHtml(item.refId)}</code>: ${escapeHtml(item.summary)}</li>`).join('')}</ul>` : '')
+      evidenceHtml = (items.length ? `<details class="evidence-summaries"><summary>Owner-supplied summaries</summary><p class="scope-note">These summaries are not verified against artifact content.</p><ul>${items.map((item) => `<li><code>${escapeHtml(item.refId)}</code>: ${escapeHtml(item.summary)}</li>`).join('')}</ul></details>` : '')
         + artifactListHtml
         + (missing.length ? `<p class="uncertainty">Evidence details unavailable from service for refs: ${missing.map((r) => `<code>${escapeHtml(r)}</code>`).join(', ')}</p>` : '');
     } else {
@@ -257,11 +257,11 @@ export function renderInvestigatorHtml(state) {
         </form>
       </details>
     `;
-    return `<tr>
-      <td><span class="scope-note"><strong>Finding</strong></span><br /><code>${escapeHtml(f.findingId)}</code><br /><span class="scope-note">${escapeHtml(f.requirementId)} (${escapeHtml(f.ruleId)})</span><br />${sourceHtml}${findingContext}</td>
-      <td><span class="scope-note"><strong>Deterministic verdict</strong></span><br /><span class="badge ${badgeClass}" data-verdict="${escapeHtml(verdict)}">Verdict: ${escapeHtml(verdict)}</span></td>
-      <td>${uncertainty}</td>
-      <td><span class="scope-note"><strong>Evidence &amp; advisory</strong></span><br />${evidenceHtml}<span class="scope-note"><strong>Human review</strong></span>${reviewsHtml}</td>
+    return `<tr class="finding-card">
+      <td class="finding-identity"><span class="finding-requirement">${escapeHtml(f.requirementId)}</span><code>${escapeHtml(f.findingId)}</code><span class="finding-source">${sourceHtml}</span>${findingContext}</td>
+      <td class="finding-verdict"><span class="badge ${badgeClass}" data-verdict="${escapeHtml(verdict)}">Verdict: ${escapeHtml(verdict)}</span><span class="scope-note">Deterministic</span></td>
+      <td class="finding-uncertainty">${uncertainty === 'None recorded' ? '' : `<strong>Uncertainty</strong> · ${uncertainty}`}</td>
+      <td class="finding-evidence"><h4>Evidence</h4>${evidenceHtml}<div class="finding-review"><h4>Human review</h4>${reviewsHtml}</div></td>
     </tr>`;
   }).join('');
 
@@ -298,9 +298,13 @@ export function renderInvestigatorHtml(state) {
 
   return `
     <div class="workbench-intro"><h2 id="investigator-heading">Investigator &amp; QA workbench</h2><span class="provenance-pill">Synthetic · owner-scoped · research only</span></div>
-    <p class="gate-strip">Project gates <span class="badge badge-delayed">Blind evaluation: BLOCKED</span> <span class="badge badge-unknown">v4 unapproved</span> <span class="badge badge-unknown">v5 research-only</span></p>
     <p class="scope-note">Inspect deterministic findings and their evidence. Imported artifacts provide local SHA-256 byte integrity only; provenance is unauthenticated. Finding-specific advisories abstain when observation scope or clock evidence is unverified. The separate toy example is uncalibrated. No operational or real-time claim is made.</p>
     <form id="investigator-form" class="investigator-form">
+      <div id="demo-owner-fill" hidden>
+        <label>Private demo access code <input id="demo-owner-code" type="password" autocomplete="off" placeholder="Code from demo terminal" /></label>
+        <button id="demo-owner-fill-btn" type="button">Prefill demo owner details</button>
+        <p id="demo-owner-fill-status" role="status" aria-live="polite"></p>
+      </div>
       <label>Finding target ID
         <input id="investigator-incident-id" name="incidentId" type="text" required value="${escapeHtml(state.incidentId)}" placeholder="inc-..." />
       </label>
@@ -321,7 +325,7 @@ export function renderInvestigatorHtml(state) {
       <h3 id="evidence-step-heading">2. Findings &amp; verified evidence</h3>
       <p class="scope-note">Expand an imported artifact to inspect recorded observations, service events and escaped JSON. Review notes leave the original finding unchanged.</p>
       <div class="investigator-table-wrap">
-        <table id="investigator-table" class="investigator-table">
+        <table id="investigator-table" class="investigator-table" role="table">
           <caption>Authorized synthetic testing findings for incident <code>${escapeHtml(state.incidentId)}</code></caption>
           <thead>
             <tr>
@@ -364,6 +368,24 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
   let comparisonGeneration = 0;
   let positionGeneration = 0;
   let replayTimer = null;
+  async function loadDemoOwner(code) {
+    if (document.querySelector('meta[name="demo-owner-preset"]')?.content !== 'enabled' || !code) return false;
+    const response = await fetch('/demo/owner-preset', { method: 'POST', headers: { 'x-demo-owner-code': code }, cache: 'no-store' });
+    if (!response.ok) throw new Error('demo-owner-unavailable');
+    const preset = await response.json();
+    if (typeof preset.incidentId !== 'string' || typeof preset.ownerToken !== 'string') throw new Error('invalid-demo-owner');
+    const incident = container.querySelector('#investigator-incident-id');
+    const token = container.querySelector('#investigator-token');
+    const form = container.querySelector('#investigator-form');
+    if (!incident || !token || !form) return false;
+    incident.value = preset.incidentId;
+    token.value = preset.ownerToken;
+    incident.dispatchEvent(new Event('input', { bubbles: true }));
+    lastTokenValue = preset.ownerToken;
+    state = { ...state, incidentId: preset.incidentId };
+    form.requestSubmit();
+    return true;
+  }
   const stopReplayTimer = () => {
     replayGeneration++;
     if (replayTimer) { clearTimeout(replayTimer); replayTimer = null; }
@@ -450,7 +472,23 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
     const restoredToken = container.querySelector('#investigator-token');
     if (restoredToken && lastTokenValue) restoredToken.value = lastTokenValue;
     const form = container.querySelector('#investigator-form');
+    const demoFill = container.querySelector('#demo-owner-fill');
+    if (demoFill && document.querySelector('meta[name="demo-owner-preset"]')?.content === 'enabled') {
+      demoFill.hidden = false;
+      const code = demoFill.querySelector('#demo-owner-code');
+      const button = demoFill.querySelector('#demo-owner-fill-btn');
+      const status = demoFill.querySelector('#demo-owner-fill-status');
+      button.addEventListener('click', async () => {
+        if (!code.value.trim()) { status.textContent = 'Enter the private code printed in the demo terminal.'; return; }
+        button.disabled = true;
+        try {
+          await loadDemoOwner(code.value.trim());
+        } catch { status.textContent = 'Demo details unavailable. Check the private code in the terminal.'; }
+        finally { button.disabled = false; }
+      });
+    }
     for (const input of form?.querySelectorAll('input') ?? []) {
+      if (input.id === 'demo-owner-code') continue;
       input.addEventListener('input', () => {
         stopReplayTimer();
         requestGeneration += 1;
@@ -781,6 +819,7 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
 
   render();
   return {
+    loadDemoOwner,
     setIncidentId(id, { replace = false } = {}) {
       if (typeof id === 'string' && id && (!state.incidentId || (replace && state.incidentId !== id))) {
         if (replace) {

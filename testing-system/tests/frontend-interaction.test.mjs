@@ -7,7 +7,8 @@ test('synthetic quick-join presets fill credentials and join the same incident',
   const check = await checkPlaywrightAvailability();
   if (!check.available) { t.skip(`chromium-unavailable:${check.reason}`); return; }
   const demoJoinIncident = {};
-  const server = createIncidentServer({}, { enableDemoJoinPresets: true, demoJoinIncident });
+  const demoOwnerPreset = { code: 'private-test-code' };
+  const server = createIncidentServer({}, { enableDemoJoinPresets: true, demoJoinIncident, demoOwnerPreset });
   let browser;
   try {
     const { host, port } = await server.start();
@@ -16,12 +17,23 @@ test('synthetic quick-join presets fill credentials and join the same incident',
       body: JSON.stringify({ title: 'Intake demo', ownerName: 'Owner' }),
     })).json();
     Object.assign(demoJoinIncident, { incidentId: created.incidentId, inviteToken: created.inviteToken });
+    Object.assign(demoOwnerPreset, { incidentId: created.incidentId, ownerToken: created.ownerToken });
     const presetResponse = await fetch(`http://${host}:${port}/demo/join-presets`, { headers: { 'x-demo-request': '1' } });
     const presetText = await presetResponse.text();
     assert.ok(!presetText.includes(created.ownerToken), 'public demo presets must never expose owner credentials');
+    const ownerEndpoint = `http://${host}:${port}/demo/owner-preset`;
+    assert.equal((await fetch(ownerEndpoint, { method: 'POST' })).status, 403);
+    assert.equal((await fetch(ownerEndpoint, { method: 'POST', headers: { 'x-demo-owner-code': demoOwnerPreset.code, origin: 'https://example.com' } })).status, 403);
     browser = await check.pw.chromium.launch(chromiumLaunchOptions());
     const page = await browser.newPage();
     await page.goto(`http://${host}:${port}`);
+    await page.getByRole('tab', { name: /investigator/i }).click();
+    await page.getByLabel('Private demo access code').fill(demoOwnerPreset.code);
+    await page.getByRole('button', { name: 'Prefill demo owner details' }).click();
+    await page.locator('#investigator-status').filter({ hasText: 'No synthetic findings recorded for this incident.' }).waitFor();
+    assert.equal(await page.getByLabel('Finding target ID').inputValue(), created.incidentId);
+    assert.equal(await page.getByLabel('Owner / investigator token').inputValue(), created.ownerToken);
+    await page.getByRole('tab', { name: /responder/i }).click();
     await page.locator('#quick-join-presets').waitFor({ state: 'visible' });
     assert.equal(await page.getByLabel('Your name').inputValue(), 'Crew A');
     const id = await page.getByLabel('Incident ID').inputValue();

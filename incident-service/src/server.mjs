@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { accessSync, constants, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
@@ -74,7 +74,7 @@ async function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
 /**
  * Creates an isolated, loopback-only incident-service HTTP/SSE server.
  */
-export function createIncidentServer(rawEnv = process.env, { videoFactory = createSyntheticVideoSamples, enableDemoJoinPresets = false, demoJoinIncident = null, mlServiceFactory = startToyMlService, streamingFactory = createDemoStreaming, replayWorkerLauncher } = {}) {
+export function createIncidentServer(rawEnv = process.env, { videoFactory = createSyntheticVideoSamples, enableDemoJoinPresets = false, demoJoinIncident = null, demoOwnerPreset = null, mlServiceFactory = startToyMlService, streamingFactory = createDemoStreaming, replayWorkerLauncher } = {}) {
   const config = loadConfig(rawEnv);
   const targetNonce = rawEnv.INCIDENT_TARGET_NONCE || randomBytes(16).toString('hex');
   const store = rawEnv.INCIDENT_STORE_MODE === 'postgres-async' && rawEnv.INCIDENT_PG_ALLOW_ISOLATED === '1'
@@ -288,6 +288,9 @@ export function createIncidentServer(rawEnv = process.env, { videoFactory = crea
       if (path === '/' && enableDemoJoinPresets) {
         bytes = Buffer.from(bytes.toString('utf8').replace('name="demo-join-presets" content="disabled"', 'name="demo-join-presets" content="enabled"'));
       }
+      if (path === '/' && enableDemoJoinPresets && demoOwnerPreset) {
+        bytes = Buffer.from(bytes.toString('utf8').replace('name="demo-owner-preset" content="disabled"', 'name="demo-owner-preset" content="enabled"'));
+      }
       res.writeHead(200, { 'content-type': asset.type, 'content-length': bytes.length, 'cache-control': 'no-store' });
       res.end(bytes);
       return;
@@ -298,6 +301,19 @@ export function createIncidentServer(rawEnv = process.env, { videoFactory = crea
     if (req.method === 'GET' && path === '/readyz') {
       const serviceReady = ready && (!store.asyncTransactions || store.isLeaseValid());
       return sendJson(res, serviceReady ? 200 : 503, { status: serviceReady ? 'ready' : 'not-ready', mode: config.envMode, syntheticOnly: config.syntheticOnly, port: boundPort, components: componentStatus() });
+    }
+    if (req.method === 'POST' && path === '/demo/owner-preset' && enableDemoJoinPresets && demoOwnerPreset) {
+      const host = `127.0.0.1:${boundPort}`;
+      const supplied = Buffer.from(String(req.headers['x-demo-owner-code'] ?? ''));
+      const expected = Buffer.from(String(demoOwnerPreset.code ?? ''));
+      if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== `http://${host}`) ||
+          !expected.length || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+        return sendJson(res, 403, { error: 'demo-request-refused' });
+      }
+      const { incidentId, ownerToken } = demoOwnerPreset;
+      if (!incidentId || !ownerToken) return sendJson(res, 503, { error: 'demo-owner-unavailable' });
+      demoOwnerPreset.code = '';
+      return sendJson(res, 200, { incidentId, ownerToken });
     }
     if (req.method === 'GET' && path === '/demo/join-presets' && enableDemoJoinPresets) {
       const allowedHost = `127.0.0.1:${boundPort}`;

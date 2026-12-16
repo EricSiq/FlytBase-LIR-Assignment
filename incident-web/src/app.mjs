@@ -47,10 +47,23 @@ const investigatorView = mountInvestigatorView({
 // A demo link may prefill the public incident ID. Never read credentials
 // from the URL, and leave the owner token blank.
 function applyIncidentLink() {
-  const linkedIncident = new URLSearchParams(location.hash.slice(1)).get('incident');
+  const params = new URLSearchParams(location.hash.slice(1));
+  const ownerCode = params.get('demoOwner');
+  if (ownerCode) {
+    params.delete('demoOwner');
+    history.replaceState(null, '', location.pathname + location.search + (params.size ? '#' + params.toString() : ''));
+  }
+  const linkedIncident = params.get('incident');
   if (linkedIncident && /^inc-[a-f0-9]{16}$/.test(linkedIncident)) {
     investigatorView.setIncidentId(linkedIncident, { replace: true });
     selectWorkspace(1);
+  }
+  if (ownerCode && document.querySelector('meta[name="demo-owner-preset"]')?.content === 'enabled') {
+    selectWorkspace(1);
+    void investigatorView.loadDemoOwner(ownerCode).catch(() => {
+      const status = document.getElementById('demo-owner-fill-status');
+      if (status) status.textContent = 'Private demo link expired. Use a fresh link from the demo terminal.';
+    });
   }
 }
 applyIncidentLink();

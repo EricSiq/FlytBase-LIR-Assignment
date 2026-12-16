@@ -37,7 +37,8 @@ if (process.env.LIR_COMPOSE_DEMO === '1') {
 // Only the explicitly served synthetic demo exposes participant intake presets.
 // The owner token stays in the terminal cheat sheet and never enters this object.
 const demoJoinIncident = {};
-const targetServer = createIncidentServer(targetEnv, { enableDemoJoinPresets: serveMode, demoJoinIncident });
+const demoOwnerPreset = serveMode ? { code: randomBytes(16).toString('hex') } : null;
+const targetServer = createIncidentServer(targetEnv, { enableDemoJoinPresets: serveMode, demoJoinIncident, demoOwnerPreset });
 
 function cleanup() {
   rmSync(root, { recursive: true, force: true });
@@ -52,6 +53,7 @@ try {
     body: JSON.stringify({ title: 'Synthetic Defect Demo Findings', ownerName: 'Demo Owner' }),
   })).json();
   Object.assign(demoJoinIncident, { incidentId: created.incidentId, inviteToken: created.inviteToken });
+  if (demoOwnerPreset) Object.assign(demoOwnerPreset, { incidentId: created.incidentId, ownerToken: created.ownerToken });
   // Capture two actual authenticated service receipts; no physical device or
   // source telemetry sequence is inferred from these generated positions.
   const joinedResponse = await fetch(`${baseUrl}/v1/incidents/${created.incidentId}/join`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ inviteToken: created.inviteToken, participantName: 'Synthetic observer' }) });
@@ -211,6 +213,8 @@ try {
     console.log(`Synthetic observation participant: ${observer.participantId}`);
     console.log(`Synthetic observation evidence ID: ${observerWindow.evidenceId}`);
     console.log(`Owner token (keep private; synthetic demo only): ${created.ownerToken}`);
+    console.log(`Private owner prefill code: ${demoOwnerPreset.code}`);
+    console.log(`Private one-use investigator link: ${baseUrl}/#incident=${encodeURIComponent(created.incidentId)}&demoOwner=${demoOwnerPreset.code}`);
     console.log('--- End Demo Cheat Sheet ---\n');
     console.log(`Temporary data dir (cleaned on exit): ${root}`);
     console.log('Press Ctrl+C to stop the isolated demo service and clean temporary data.');

@@ -38,8 +38,10 @@ test('renderInvestigatorHtml renders idle, loading, empty, error, and 4-verdict 
   });
   assert.ok(readyHtml.includes('<th scope="col">Verdict</th>'));
   assert.ok(readyHtml.includes('<caption>Authorized synthetic testing findings'));
-  assert.ok(readyHtml.includes('Source: Imported test artifact'));
-  assert.ok(readyHtml.includes('Local SHA-256 verified bytes only (unauthenticated provenance'));
+  assert.ok(readyHtml.includes('Imported test artifact'));
+  assert.ok(readyHtml.includes('Local SHA-256 verified bytes only (unauthenticated provenance)'));
+  assert.ok(readyHtml.includes('class="finding-card"'));
+  assert.ok(readyHtml.includes('class="artifact-list"'));
   assert.ok(readyHtml.includes('Source: Manual owner summary'));
   assert.ok(readyHtml.includes('Verdict: PASS'));
   assert.ok(readyHtml.includes('Verdict: FAIL'));

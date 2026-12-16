@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="demo-join-presets" content="disabled" />
+  <meta name="demo-owner-preset" content="disabled" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Live Incident Response (Isolated Slice)</title>
   <style>
@@ -157,6 +158,37 @@
     .finding-context dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
     .finding-context dt { color: #bdcad6; }
     .finding-context dd { margin: 0; overflow-wrap: anywhere; }
+    /* Findings retain table semantics while presenting as responsive review cards. */
+    #investigator-table { display: block; }
+    #investigator-table caption { display: block; margin: 0 0 14px; color: #a9bdcc; }
+    #investigator-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    #investigator-table tbody { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; align-items: start; }
+    #investigator-table .finding-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 18px; background: #142332; border: 1px solid #354b5d; border-radius: 12px; min-width: 0; }
+    #investigator-table .finding-card > td { display: block; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
+    .finding-identity > code { display: block; margin: 5px 0; color: #d5e5f2; font-size: .85rem; }
+    .finding-requirement { font-size: 1.22rem; font-weight: 750; letter-spacing: -.025em; color: #f1f7fc; }
+    .finding-source { display: block; color: #a9bdcc; font-size: .8rem; }
+    .source-label { color: #8cd3e8; font-weight: 600; }
+    .finding-verdict { text-align: right; }
+    .finding-verdict .scope-note { display: block; margin-top: 5px; }
+    #investigator-table .finding-uncertainty:empty { display: none; }
+    .finding-uncertainty { grid-column: 1 / -1; color: #f0c889; font-size: .85rem; }
+    .finding-evidence { grid-column: 1 / -1; border-top: 1px solid #354b5d !important; padding-top: 12px !important; }
+    .finding-evidence h4 { margin: 0 0 8px; color: #dceaf5; font-size: .9rem; }
+    .artifact-list { display: grid; gap: 7px; margin-top: 10px; }
+    .artifact-item { background: #101c29; border: 1px solid #304557; border-radius: 8px; padding: 9px 10px; }
+    .artifact-item-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+    .artifact-item-header small { display: block; color: #a9bdcc; font-size: .7rem; margin-top: 3px; }
+    .artifact-item .evidence-toggle-btn { margin: 0; }
+    .artifact-provenance, .evidence-summaries, .finding-context, .review-box { margin-top: 8px; font-size: .82rem; }
+    .artifact-provenance summary, .evidence-summaries summary { cursor: pointer; color: #a7d5ed; }
+    .finding-review { border-top: 1px solid #354b5d; margin-top: 14px; padding-top: 12px; }
+    .review-form { display: grid; gap: 8px; margin-top: 10px; }
+    .review-form button { justify-self: start; }
+    @media (max-width: 480px) {
+      #investigator-table .finding-card { padding: 12px; gap: 8px; }
+      .finding-context dl { grid-template-columns: 1fr; }
+    }
     .finding-context summary, .review-box summary { cursor: pointer; color: #a7d5ed; }
     [aria-labelledby="synthetic-replay-heading"] { grid-column: 1 / -1; }
     .replay-output { min-width: 0; }
