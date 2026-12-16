@@ -9,8 +9,117 @@ import {
   validateMarkerEvent,
   validateMessageEvent,
 } from '../../shared-contracts/src/validate.mjs';
+import { validateFinding } from '../../testing-system/src/validate.mjs';
 
 const ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
+const SHA256_RE = /^[a-f0-9]{64}$/;
+const MAX_IMPORT_MANIFEST_BYTES = 262144;
+const MAX_IMPORT_ARTIFACTS = 32;
+const MAX_IMPORT_ARTIFACT_BYTES = 65536;
+
+function sha256Hex(text) {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+function verifyImportedTestArtifact(incidentId, finding, importArtifact) {
+  if (!importArtifact || typeof importArtifact !== 'object' || Array.isArray(importArtifact)) {
+    return { ok: false, status: 400, error: 'missing-import-artifact' };
+  }
+  const { manifestRaw, expectedManifestSha256, artifacts } = importArtifact;
+  if (typeof manifestRaw !== 'string' || !manifestRaw.trim() || Buffer.byteLength(manifestRaw, 'utf8') > MAX_IMPORT_MANIFEST_BYTES) {
+    return { ok: false, status: 400, error: 'invalid-import-manifest' };
+  }
+  if (typeof expectedManifestSha256 !== 'string' || !SHA256_RE.test(expectedManifestSha256)) {
+    return { ok: false, status: 400, error: 'invalid-expected-manifest-digest' };
+  }
+  const manifestSha256 = sha256Hex(manifestRaw);
+  if (manifestSha256 !== expectedManifestSha256) {
+    return { ok: false, status: 400, error: 'manifest-digest-mismatch' };
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(manifestRaw);
+  } catch {
+    return { ok: false, status: 400, error: 'invalid-import-manifest' };
+  }
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)
+    || manifest.schemaVersion !== 1 || manifest.status !== 'FINALIZED'
+    || !Array.isArray(manifest.artifacts) || !Array.isArray(manifest.findings)) {
+    return { ok: false, status: 400, error: 'invalid-import-manifest' };
+  }
+  if (typeof manifest.incidentId !== 'string' || manifest.incidentId !== incidentId) {
+    return { ok: false, status: 403, error: 'cross-incident-artifact-rejected' };
+  }
+  if (typeof manifest.runId !== 'string' || manifest.runId !== finding.runId) {
+    return { ok: false, status: 400, error: 'cross-run-artifact-rejected' };
+  }
+  const expectedFindingSha = sha256Hex(JSON.stringify(finding));
+  const matchingFindings = manifest.findings.filter((f) => f && f.findingId === finding.findingId);
+  if (matchingFindings.length > 1 || new Set(finding.evidenceRefs).size !== finding.evidenceRefs.length) {
+    return { ok: false, status: 400, error: 'ambiguous-import-manifest' };
+  }
+  const manifestFinding = matchingFindings[0];
+  if (!manifestFinding || manifestFinding.verdict !== finding.verdict
+    || manifestFinding.requirementId !== finding.requirementId
+    || manifestFinding.findingSha256 !== expectedFindingSha) {
+    return { ok: false, status: 400, error: 'finding-manifest-mismatch' };
+  }
+  if (!Array.isArray(artifacts) || artifacts.length > MAX_IMPORT_ARTIFACTS) {
+    return { ok: false, status: 400, error: 'invalid-imported-artifacts' };
+  }
+  const suppliedByRef = new Map();
+  for (const item of artifacts) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)
+      || typeof item.evidenceRef !== 'string' || !ID_RE.test(item.evidenceRef)
+      || typeof item.name !== 'string' || !item.name.trim()
+      || typeof item.rawJson !== 'string' || Buffer.byteLength(item.rawJson, 'utf8') > MAX_IMPORT_ARTIFACT_BYTES
+      || suppliedByRef.has(item.evidenceRef)) {
+      return { ok: false, status: 400, error: 'invalid-imported-artifact' };
+    }
+    suppliedByRef.set(item.evidenceRef, item);
+  }
+  const allowedRefs = new Set(finding.evidenceRefs);
+  for (const refId of suppliedByRef.keys()) {
+    if (!allowedRefs.has(refId)) {
+      return { ok: false, status: 400, error: 'unreferenced-imported-artifact' };
+    }
+  }
+  const verifiedArtifacts = [];
+  const importedEvidenceBlobs = Object.create(null);
+  for (const refId of finding.evidenceRefs) {
+    const matchingArtifacts = manifest.artifacts.filter((a) => a && a.evidenceRef === refId);
+    if (matchingArtifacts.length > 1) return { ok: false, status: 400, error: 'ambiguous-import-manifest' };
+    const entry = matchingArtifacts[0];
+    if (!entry || typeof entry.sha256 !== 'string' || !SHA256_RE.test(entry.sha256) || !Number.isSafeInteger(entry.bytes)) {
+      return { ok: false, status: 400, error: 'missing-manifest-artifact' };
+    }
+    const supplied = suppliedByRef.get(refId);
+    if (!supplied || supplied.name !== entry.name) {
+      return { ok: false, status: 400, error: 'missing-imported-artifact' };
+    }
+    const actualBytes = Buffer.byteLength(supplied.rawJson, 'utf8');
+    const actualSha = sha256Hex(supplied.rawJson);
+    if (actualBytes !== entry.bytes || actualSha !== entry.sha256) {
+      return { ok: false, status: 400, error: 'artifact-digest-mismatch' };
+    }
+    try {
+      JSON.parse(supplied.rawJson);
+    } catch {
+      return { ok: false, status: 400, error: 'invalid-imported-artifact' };
+    }
+    verifiedArtifacts.push({ refId, name: entry.name, sha256: actualSha, bytes: actualBytes });
+    importedEvidenceBlobs[refId] = { refId, name: entry.name, sha256: actualSha, bytes: actualBytes, rawJson: supplied.rawJson };
+  }
+  return {
+    ok: true,
+    importMetadata: {
+      runId: manifest.runId,
+      manifestSha256,
+      verifiedArtifacts,
+    },
+    importedEvidenceBlobs,
+  };
+}
 
 function parseSinceSeq(raw, fallback = 0) {
   if (raw === null || raw === undefined || raw === '') return fallback;
@@ -389,6 +498,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
         title: auth.incident.title,
         status: auth.incident.status,
         createdAtUtcMs: auth.incident.createdAtUtcMs,
+        elapsedMsAtSnapshot: Number.isSafeInteger(now) && Number.isSafeInteger(auth.incident.createdAtUtcMs) && now >= auth.incident.createdAtUtcMs ? now - auth.incident.createdAtUtcMs : null,
         latestSeq: auth.incident.nextSeq ?? 0,
         participants,
         markers: auth.incident.markers,
@@ -635,6 +745,128 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
     return { status: 201, body: { status, deduplicated: false } };
   }
 
+  function addFinding(incidentId, bearerToken, body) {
+    const auth = authenticate(incidentId, bearerToken);
+    if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
+    if (auth.session.role !== 'owner') return { status: 403, body: { error: 'owner-role-required' } };
+    if (auth.incident.status !== 'active') return { status: 403, body: { error: 'incident-closed' } };
+    const validated = validateFinding(body?.finding);
+    if (!validated.ok) return { status: 400, body: { error: validated.error } };
+    const finding = validated.value;
+    const rawItems = body?.evidenceItems === undefined ? [] : body.evidenceItems;
+    if (!Array.isArray(rawItems) || rawItems.length > 100) {
+      return { status: 400, body: { error: 'invalid-evidence-items' } };
+    }
+    const allowedRefs = new Set(finding.evidenceRefs);
+    const seenRefs = new Set();
+    const evidenceItems = [];
+    for (const item of rawItems) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)
+        || typeof item.refId !== 'string' || !allowedRefs.has(item.refId) || seenRefs.has(item.refId)
+        || typeof item.summary !== 'string' || !item.summary.trim() || item.summary.length > 500) {
+        return { status: 400, body: { error: 'invalid-evidence-item' } };
+      }
+      seenRefs.add(item.refId);
+      evidenceItems.push({ refId: item.refId, summary: item.summary.trim() });
+    }
+    const rawSourceKind = body?.sourceKind;
+    if (rawSourceKind !== undefined && rawSourceKind !== 'manual-summary' && rawSourceKind !== 'imported-test-artifact') {
+      return { status: 400, body: { error: 'invalid-source-kind' } };
+    }
+    const isImported = rawSourceKind === 'imported-test-artifact' || body?.importArtifact !== undefined;
+    let importMetadata = null;
+    let importedEvidenceBlobs = null;
+    if (isImported) {
+      const verified = verifyImportedTestArtifact(incidentId, finding, body?.importArtifact);
+      if (!verified.ok) return { status: verified.status, body: { error: verified.error } };
+      importMetadata = verified.importMetadata;
+      importedEvidenceBlobs = verified.importedEvidenceBlobs;
+    }
+    auth.incident.findings ??= [];
+    if (auth.incident.findings.some((entry) => entry.finding.findingId === finding.findingId)) {
+      return { status: 409, body: { error: 'duplicate-finding-id' } };
+    }
+    const record = {
+      finding,
+      evidenceItems,
+      sourceKind: isImported ? 'imported-test-artifact' : 'manual-summary',
+      integrityStatus: isImported ? 'local-sha256-verified-bytes-only' : 'unverified-manual-summary',
+      provenanceStatus: isImported ? 'unauthenticated-local-integrity-only' : 'unauthenticated-owner-summary',
+      ...(importMetadata ? { importMetadata } : {}),
+      ...(importedEvidenceBlobs ? { importedEvidenceBlobs } : {}),
+      recordedAtUtcMs: nowMs(),
+    };
+    auth.incident.findings.push(record);
+    persist(auth.state);
+    const { importedEvidenceBlobs: _omitted, ...publicRecord } = record;
+    return { status: 201, body: { incidentId, ...publicRecord } };
+  }
+
+  function getFindings(incidentId, bearerToken) {
+    const auth = authenticate(incidentId, bearerToken);
+    if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
+    if (auth.session.role !== 'owner') return { status: 403, body: { error: 'owner-role-required' } };
+    if (auth.incident.status !== 'active') return { status: 403, body: { error: 'incident-closed' } };
+    const findings = (auth.incident.findings ?? []).map(({ importedEvidenceBlobs: _omitted, ...rest }) => rest);
+    return {
+      status: 200,
+      body: {
+        incidentId,
+        readOnly: true,
+        syntheticOnly: true,
+        findings,
+      },
+    };
+  }
+
+  function getFindingEvidence(incidentId, bearerToken, findingId, refId) {
+    const auth = authenticate(incidentId, bearerToken);
+    if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
+    if (auth.session.role !== 'owner') return { status: 403, body: { error: 'owner-role-required' } };
+    if (auth.incident.status !== 'active') return { status: 403, body: { error: 'incident-closed' } };
+    if (typeof findingId !== 'string' || !ID_RE.test(findingId) || typeof refId !== 'string' || !ID_RE.test(refId)) {
+      return { status: 400, body: { error: 'invalid-evidence-ref' } };
+    }
+    const record = (auth.incident.findings ?? []).find((entry) => entry?.finding?.findingId === findingId);
+    if (!record) return { status: 404, body: { error: 'finding-not-found' } };
+    const refs = Array.isArray(record.finding?.evidenceRefs) ? record.finding.evidenceRefs : [];
+    const blob = record.importedEvidenceBlobs && Object.hasOwn(record.importedEvidenceBlobs, refId)
+      ? record.importedEvidenceBlobs[refId] : null;
+    const meta = record.importMetadata?.verifiedArtifacts?.find((a) => a.refId === refId);
+    if (!refs.includes(refId) || !blob || !meta) {
+      return { status: 404, body: { error: 'evidence-artifact-not-found' } };
+    }
+    if (typeof blob.rawJson !== 'string') {
+      return { status: 409, body: { error: 'evidence-digest-mismatch' } };
+    }
+    const actualBytes = Buffer.byteLength(blob.rawJson, 'utf8');
+    if (actualBytes > MAX_IMPORT_ARTIFACT_BYTES || actualBytes !== meta.bytes || sha256Hex(blob.rawJson) !== meta.sha256) {
+      return { status: 409, body: { error: 'evidence-digest-mismatch' } };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(blob.rawJson);
+    } catch {
+      return { status: 409, body: { error: 'evidence-digest-mismatch' } };
+    }
+    return {
+      status: 200,
+      body: {
+        incidentId,
+        findingId,
+        runId: record.finding.runId,
+        refId,
+        name: meta.name,
+        sha256: meta.sha256,
+        bytes: meta.bytes,
+        integrityStatus: 'local-sha256-verified-bytes-only',
+        provenanceStatus: 'unauthenticated-local-integrity-only',
+        rawJson: blob.rawJson,
+        parsed,
+      },
+    };
+  }
+
   function closeIncident(incidentId, bearerToken) {
     const auth = authenticate(incidentId, bearerToken);
     if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
@@ -707,6 +939,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
     res.write(`id: ${auth.incident.nextSeq ?? 0}\nevent: snapshot\ndata: ${JSON.stringify({
       incidentId: auth.incident.incidentId,
       status: auth.incident.status,
+      elapsedMsAtSnapshot: Number.isSafeInteger(now) && Number.isSafeInteger(auth.incident.createdAtUtcMs) && now >= auth.incident.createdAtUtcMs ? now - auth.incident.createdAtUtcMs : null,
       latestSeq: auth.incident.nextSeq ?? 0,
       droneTelemetry: getDroneTelemetry(),
       participants,
@@ -740,6 +973,9 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
     addMarker: transactional(addMarker),
     addMessage: transactional(addMessage),
     acknowledgeMessage: transactional(acknowledgeMessage),
+    addFinding: transactional(addFinding),
+    getFindings,
+    getFindingEvidence,
     publishDroneTelemetry,
     closeIncident: transactional(closeIncident),
     openStream,

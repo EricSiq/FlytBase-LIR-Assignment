@@ -186,4 +186,7 @@ test('evaluateClockMeasurement distinguishes reported-bounded from unknown and b
   assert.equal(validCorrelated.ageSensitiveLabelsAllowed, false);
   assert.equal(validateV5CorrelatedEvidence({ ...validCorrelated, ageSensitiveLabelsAllowed: true }).ok, false);
   assert.equal(validateV5CorrelatedEvidence({ ...validCorrelated, extraField: 1 }).ok, false);
+  assert.equal(validateV5CorrelatedEvidence({ ...validCorrelated, missingObservations: [{}] }).ok, false);
+  assert.equal(validateV5CorrelatedEvidence({ ...validCorrelated, timeline: [{ ...validCorrelated.timeline[0], source: { ...validCorrelated.timeline[0].source, evaluatorSecret: 'x' } }] }).ok, false);
+  assert.equal(validateV5CorrelatedEvidence(correlateSourceServiceBrowserEvidence({ sourceEvents: [{ eventId: 42 }] })).ok, true);
 });

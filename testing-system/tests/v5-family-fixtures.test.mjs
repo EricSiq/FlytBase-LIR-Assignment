@@ -399,6 +399,10 @@ test('v5 synthetic manifest schema validator enforces closed v1 shape and reject
   assert.equal(validateV5SyntheticManifestSchema(versionedManifest).ok, true);
   assert.equal(validateV5SyntheticManifestSchema({ ...versionedManifest, schemaVersion: 2 }).ok, false);
   assert.equal(validateV5SyntheticManifestSchema({ ...versionedManifest, extra: true }).ok, false);
+  assert.equal(validateV5SyntheticManifestSchema({ ...versionedManifest, artifacts: [{ ...versionedManifest.artifacts[0], sha256: 'bad' }] }).ok, false);
+  assert.equal(validateV5SyntheticManifestSchema({ ...versionedManifest, lineageRecords: [{ ...versionedManifest.lineageRecords[0], seed: 'bad' }] }).ok, false);
+  assert.equal(validateV5SyntheticManifestSchema({ ...versionedManifest, splits: { ...versionedManifest.splits, train: [{ ...versionedManifest.splits.train[0], group: 4 }] } }).ok, false);
+  assert.equal(verifyV5SyntheticManifest({ manifest: { ...versionedManifest, extra: true } }).ok, false);
 
   const bytesMap = {
     'fixtures/tr-1.json': payloadBytes,

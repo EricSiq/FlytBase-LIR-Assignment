@@ -37,6 +37,8 @@ export function createInitialViewState() {
     connectionStatus: 'disconnected', // connected | reconnecting | disconnected | closed
     incidentId: null,
     title: '',
+    incidentElapsedMsAtSnapshot: null,
+    snapshotReceivedMonotonicMs: null,
     participantId: null,
     participantName: '',
     copyStatus: '',
@@ -62,12 +64,14 @@ export function createInitialViewState() {
   };
 }
 
-export function applySnapshot(state, snapshot) {
+export function applySnapshot(state, snapshot, receivedMonotonicMs = null) {
   return {
     ...state,
     joinStatus: snapshot.status === 'closed' ? 'closed' : 'joined',
     incidentId: snapshot.incidentId ?? state.incidentId,
     title: snapshot.title ?? state.title,
+    incidentElapsedMsAtSnapshot: Number.isSafeInteger(snapshot.elapsedMsAtSnapshot) && snapshot.elapsedMsAtSnapshot >= 0 ? snapshot.elapsedMsAtSnapshot : null,
+    snapshotReceivedMonotonicMs: Number.isFinite(receivedMonotonicMs) && receivedMonotonicMs >= 0 ? receivedMonotonicMs : null,
     latestSeq: Math.max(state.latestSeq, snapshot.latestSeq ?? 0),
     snapshotCount: (state.snapshotCount ?? 0) + 1,
     participants: Array.isArray(snapshot.participants) ? snapshot.participants : state.participants,
@@ -158,7 +162,7 @@ function safeUtcLabel(timestamp) {
 }
 
 /** Deterministic summary over the already-authorized snapshot; not a complete history. */
-export function renderIncidentBriefing(state, nowUtcMs) {
+export function renderIncidentBriefing(state, nowUtcMs, nowMonotonicMs = null) {
   if (state.joinStatus !== 'joined') return '';
   const newest = (items) => [...items].sort((a, b) => (Number.isSafeInteger(b.seq) ? b.seq : -1) - (Number.isSafeInteger(a.seq) ? a.seq : -1));
   const markers = newest(state.markers ?? []).slice(0, 3);
@@ -170,9 +174,15 @@ export function renderIncidentBriefing(state, nowUtcMs) {
   }).join('');
   const urgentRows = urgent.map((m) => `<li>${escapeHtml(m.body)} - by ${escapeHtml(m.actorId)}; source time ${escapeHtml(safeUtcLabel(m.createdAtUtcMs))}${m.uncertainty ? `; uncertainty: ${escapeHtml(m.uncertainty)}` : ''}</li>`).join('');
   const connectivity = state.connectionStatus === 'connected' ? 'Connected at last observation.' : 'Connection is not live; displayed information may be old.';
+  const base = state.incidentElapsedMsAtSnapshot;
+  const receipt = state.snapshotReceivedMonotonicMs;
+  const validClock = Number.isSafeInteger(base) && base >= 0 && Number.isFinite(receipt) && receipt >= 0 && Number.isFinite(nowMonotonicMs) && nowMonotonicMs >= receipt;
+  const elapsedSeconds = validClock ? Math.floor((base + (state.connectionStatus === 'connected' ? nowMonotonicMs - receipt : 0)) / 1000) : null;
+  const elapsed = elapsedSeconds === null ? 'Unavailable' : `${Math.floor(elapsedSeconds / 3600)}h ${String(Math.floor(elapsedSeconds / 60) % 60).padStart(2, '0')}m ${String(elapsedSeconds % 60).padStart(2, '0')}s`;
   return `<section class="lir-panel" id="incident-briefing" aria-labelledby="briefing-heading">
     <div class="briefing-context">
     <h2 id="briefing-heading">Incident briefing</h2>
+    <p id="incident-status-summary">Incident: active at last snapshot. Elapsed: ${escapeHtml(elapsed)}${elapsedSeconds === null ? '' : state.connectionStatus === 'connected' ? ' (estimate from server snapshot)' : ' (at last snapshot; connection interrupted)'}.</p>
     <p>Snapshot of authorized information, not a complete timeline. ${escapeHtml(connectivity)}</p>
     <p>Participants listed: ${Array.isArray(state.participants) ? state.participants.length : 0}. Drone telemetry and video availability are not established by this briefing.</p>
     </div>
@@ -190,7 +200,7 @@ export function renderIncidentBriefing(state, nowUtcMs) {
 /**
  * Renders a small, responsive desktop/mobile participant view with explicit connection & freshness states.
  */
-export function renderParticipantView(state, nowUtcMs = Date.now()) {
+export function renderParticipantView(state, nowUtcMs = Date.now(), nowMonotonicMs = null) {
   const joinDisabled = state.joinStatus === 'joining' || state.joinStatus === 'joined' ? 'disabled' : '';
   const participantItems = state.participants.map((p) => {
     const f = computeSourceFreshness({
@@ -398,7 +408,7 @@ export function renderParticipantView(state, nowUtcMs = Date.now()) {
     </form>
   </section>
   ${state.joinStatus === 'joined' ? `<div class="lir-grid">
-    ${renderIncidentBriefing(state, nowUtcMs)}
+    ${renderIncidentBriefing(state, nowUtcMs, nowMonotonicMs)}
     <section class="lir-panel">
       <h2>Participants</h2>
       <p class="scope-note">Position freshness compares source and receipt times using provisional local-clock assumptions.</p>

@@ -1,9 +1,15 @@
 import { createSyntheticVideoPlayer } from './synthetic-video-player.mjs';
-import { acknowledgeMessage, confirmMessage, connectIncidentStream, fetchIncidentHistory, fetchIncidentState, joinIncident, postSharedMarker, sendMessage } from './client.mjs';
+import { mountInvestigatorView } from './investigator-view.mjs';
+import { acknowledgeMessage, confirmMessage, connectIncidentStream, fetchFindingEvidence, fetchIncidentFindings, fetchIncidentHistory, fetchIncidentState, joinIncident, postSharedMarker, sendMessage } from './client.mjs';
 import { applyMarkerEvent, applyMessageEvent, applyMessageReceipt, applyMessageAcknowledgement, applySnapshot, applyHistoryPage, createInitialViewState, renderParticipantView } from './state.mjs';
 import { DEMO_PRESETS } from '../../generator/src/demo-presets.mjs';
 
 const root = document.getElementById('app');
+const investigatorView = mountInvestigatorView({
+  container: document.getElementById('investigator-view'),
+  fetchFindings: fetchIncidentFindings,
+  fetchEvidence: fetchFindingEvidence,
+});
 const samplePlayer = createSyntheticVideoPlayer({ panel: document.getElementById('synthetic-video-panel'), video: document.getElementById('synthetic-video'), status: document.getElementById('synthetic-video-status') });
 let view = createInitialViewState();
 let activeToken = null;
@@ -34,6 +40,13 @@ function stopFreshnessTimer() {
 // number-input editing state cannot be restored after replacing the node.
 function patchAroundActive(current, replacement, active) {
   if (current === active) {
+    // Keep the live value and editing state while applying the rendered control state.
+    for (const attribute of [...current.attributes]) {
+      if (attribute.name !== 'value' && !replacement.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
+    }
+    for (const attribute of replacement.attributes) {
+      if (attribute.name !== 'value' && current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
+    }
     if (current.tagName === 'SELECT') {
       const selected = current.value;
       const desired = [...replacement.options];
@@ -129,7 +142,8 @@ function startStream() {
     },
     onEvent: (eventName, payload) => {
       if (eventName === 'snapshot') {
-        view = applySnapshot(view, payload);
+        view = applySnapshot(view, payload, performance.now());
+        investigatorView.setIncidentId(view.incidentId);
         for (const message of view.messages) reportClientReceipt(message);
       } else if (eventName === 'drone_telemetry') {
         view = { ...view, droneTelemetry: payload };
@@ -201,7 +215,7 @@ function render() {
   const focusedDroneSelection = active?.id === 'drone-selection';
   const focusedHistory = active?.id === 'history-load';
   const selection = ['body', 'label'].includes(focusedName) ? [active.selectionStart, active.selectionEnd] : null;
-  const markup = renderParticipantView(view, Date.now());
+  const markup = renderParticipantView(view, Date.now(), performance.now());
   if (view.joinStatus === 'joined' && root.contains(active) && ['INPUT', 'SELECT'].includes(active?.tagName)) {
     const template = document.createElement('template');
     template.innerHTML = markup;
@@ -291,7 +305,7 @@ function render() {
       activeToken = joined.participantToken;
       view = { ...view, participantId: joined.participantId, connectionStatus: 'connected' };
       const snap = await fetchIncidentState('', { incidentId, token: activeToken, sinceSeq: view.latestSeq });
-      view = applySnapshot(view, snap);
+      view = applySnapshot(view, snap, performance.now());
       if (!freshnessTimer) {
         freshnessTimer = setInterval(() => {
           if (view.joinStatus === 'joined') render();

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:incident-testing:v5-research-bundle:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "scope", "manifest", "correlatedEvidence", "projectionInput"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "participantId", "deviceId", "expectedEvidenceIds"],
+      "properties": {
+        "runId": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "participantId": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "expectedEvidenceIds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        }
+      }
+    },
+    "manifest": { "type": "object" },
+    "correlatedEvidence": { "type": "object" },
+    "projectionInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "participantId", "deviceId", "windowStartUtcMs", "windowEndUtcMs", "records"],
+      "properties": {
+        "runId": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "participantId": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "windowStartUtcMs": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "windowEndUtcMs": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "records": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10000,
+          "items": { "type": "object" }
+        }
+      }
+    }
+  }
+}

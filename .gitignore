@@ -7,6 +7,8 @@
 
 # Dependencies
 **/node_modules/
+**/__pycache__/
+*.py[cod]
 
 # Generated telemetry datasets, pilot outputs, and test artifacts
 # Keep only the latest v4 dataset manifest & quality report in git (exclude 767 MB NDJSON & private eval)

@@ -2,7 +2,7 @@
 
 **Status:** Prepared independent-review packet & rubric; **no human adjudication or independent review has occurred**.  
 **Governance Roles & Required Access:**
-- **Data Owner (synthetic pilot):** User (accepted 16 December 2026) — authorizes pilot scope, splits, and dataset release (`T7.3`).
+- **Data Owner (synthetic pilot):** User (accepted 16 December 2026) — authorized the bounded synthetic pilot. A v5 dataset owner and release approval must be explicitly confirmed for any later dataset (`T7.3`).
 - **Model Owner:** `UNASSIGNED` — required to approve model training/promotion and co-sign `T7.3` release.
 - **Independent Reviewer 1 (`T5.3`/`T5.5` & Adjudication):** `UNASSIGNED` — needs read-only access to `reviewerPacket`, `testing-system/src/docker-brokered-investigation.mjs`, `v5-clock-protocol.mjs`, and `verifyV5SyntheticManifest()` outputs; **must NOT** receive `evaluatorPrivate` (`evaluatorAliasMap`, `faultKind`, `faultSchedule`, `injectorId`, `scenarioActions`, `split`).
 - **Independent Reviewer 2 (Lineage, Clock & Adjudication):** `UNASSIGNED` — needs read-only access to `reviewerPacket`, `plan.json`/`integrity.json`, and raw clock-measurement logs; **must NOT** receive `evaluatorPrivate` or Reviewer 1's labels prior to `adjudicateDisagreement()`.
@@ -41,3 +41,11 @@
 - **Release Approval (`T7.3` — currently `OPEN`):**
   - [ ] Named **Model Owner** (`UNASSIGNED`) and two **Independent Reviewers** (`UNASSIGNED`) assigned and signed off.
   - [ ] **Data Owner** (user, accepted for synthetic pilot) and **Model Owner** (`UNASSIGNED`) approve `v5` dataset release.
+
+## 4. Smallest Next Independent Increment & Decisions Needed Before Release/Promotion
+- **Smallest Next Increment (completed as offline research scaffold):** `testing-system/contracts/v5-research-bundle.v1.schema.json` + `verifyAndExportV5ResearchBundle()` (`testing-system/src/v5-research-bundle.mjs`) validates manifest + bytes + correlated evidence + review projection and exports only `reviewerPacket` (`researchOnly: true`, `provenanceStatus: "unauthenticated-local-integrity-only"`, `datasetApproved: false`, `blindEvaluationStatus: "BLOCKED"`), without executing a campaign or training a model.
+- **Decisions Required Before Dataset Release or Model Promotion (Human-Gated):**
+  1. Explicitly confirm **dataset ownership** (User accepted Data Owner for the synthetic pilot; dataset-level ownership and release approval require explicit confirmation) and assign **Model Owner** + two **Independent Reviewers**.
+  2. Data Owner freezes exact `V5_CAMPAIGN_SPEC.md` case counts, seeds, and any budget beyond the 3-case/1-worker/5-minute pilot.
+  3. Independent Reviewer 1 completes `T5.3`/`T5.5` security review of the deployed container boundary and residual TOCTOU/side-channel risks (`BLOCKED` until signed off).
+  4. Independent Reviewers complete lineage, clock (`v5-clock-protocol.mjs`), and two-person `triage-label.v1` adjudication before `T7.3` dataset release or P3 model training/promotion.

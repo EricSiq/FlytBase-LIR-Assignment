@@ -1086,6 +1086,97 @@ Rejected multiple lineage records for one planned tuple, duplicate lineage artif
   - `cd testing-system; npm test` → exit `0`, **128/128 passed** (`19865.03 ms`, Docker daemon active).
 - **Limitations & Remaining Gates:** No pilot/campaign run, no hosted model calls, no `v4` training, no dataset release, no P3 start. `T5.3`/`T5.5` remain `BLOCKED`; `v4` remains `INCONCLUSIVE`; `v5` remains `unreviewed-research-only`. Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
 
+---
+
+### V5 Draft 2020-12 Schema Equivalence, Packet Boundary & Review Package (2026-12-16)
+- **Schema-vs-Runtime Equivalence (`testing-system/tests/v5-schema-equivalence.test.mjs`):**
+  - Verified 100% agreement between Python `jsonschema.Draft202012Validator` (`4.26.0`) and `validateV5SyntheticManifestSchema()` (17 cases) / `validateV5CorrelatedEvidence()` (11 cases) across closed nested objects, required/optional fields, Unicode code-point boundaries (`80`/`120`/`240`), safe integers (`Number.MAX_SAFE_INTEGER`), and malformed digests.
+  - Explicitly demonstrated that schema-valid manifests still fail `verifyV5SyntheticManifest()` on semantic/integrity/provenance violations (`fixtures/CON.json`, missing bytes), and schema-valid correlated evidence still yields `INCONCLUSIVE` in `evaluateHealthyControlFixture()` for unreviewed age-sensitive claims.
+- **Reviewer-Packet & Fixture Audit (`testing-system/src/v5-adjudication-packet.mjs`):**
+  - `buildAdjudicationPacket()` now enforces `validateV5CorrelatedEvidence()` in addition to recursive `hasForbiddenKeys()`, blocking nested forbidden metadata and tampered `ageSensitiveLabelsAllowed` / `provenanceStatus` claims.
+- **Review Package & Next Independent Increment (`V5_HUMAN_REVIEW_PACKAGE.md`):**
+  - Added §4 documenting the smallest next independent increment (offline synthetic bundle verifier/exporter without campaign execution or training) and the 4 human-gated decisions required before dataset release or model promotion. `Data Owner`: User (synthetic pilot); `Model Owner` and two `Independent Reviewers`: `UNASSIGNED`; `T5.3`/`T5.5`: `BLOCKED`.
+- **Verified Commands & Outcomes (0 failures, 0 skips):**
+  - `cd testing-system; node --test tests/v5-schema-equivalence.test.mjs` → exit `0`, **2/2 passed** (`940.94 ms`).
+  - `cd shared-contracts; npm test` → exit `0`, **19/19 passed** (`195.35 ms`).
+  - `cd generator; npm test` → exit `0`, **54/54 passed** (`24934.12 ms`).
+  - `cd testing-system; npm test` → exit `0`, **130/130 passed** (`19478.70 ms`, Docker daemon active).
+- **Limitations & Remaining Gates:** No pilot/campaign run, no hosted model calls, no `v4` training, no dataset release, no P3 start. `T5.3`/`T5.5` remain `BLOCKED`; `v4` remains `INCONCLUSIVE`; `v5` remains `unreviewed-research-only`. Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+
+---
+
+### V5 Offline Research-Bundle Verifier & Reviewer-Packet Exporter (2026-12-16)
+- **Bundle Schema, Verifier & Exporter (`testing-system/contracts/v5-research-bundle.v1.schema.json`, `testing-system/src/v5-research-bundle.mjs`):**
+  - Added closed `v5-research-bundle.v1.schema.json` and `validateV5ResearchBundleSchema()` connecting `scope` (`runId`, `participantId`, `deviceId`, `expectedEvidenceIds`), `manifest`, `correlatedEvidence`, and `projectionInput`.
+  - Implemented `verifyAndExportV5ResearchBundle()` reusing `validateV5SyntheticManifestSchema()`, `verifyV5SyntheticManifest()`, `validateV5CorrelatedEvidence()`, `projectForReview()`, `buildAdjudicationPacket()`, and `scanCaseVariedCanaries()`.
+  - Enforces explicit run/participant/device/evidence scope bindings, excludes pilot runs (`lir-v5-pilot-*` / `pilot-only-not-train-validation-or-test`), rejects encoded canaries in allowed fields, and exports ONLY `reviewerPacket` with `researchOnly: true`, `provenanceStatus: 'unauthenticated-local-integrity-only'`, `digestIntegrityStatus: 'local-sha256-verified-bytes-only'`, `datasetApproved: false`, `blindEvaluationStatus: 'BLOCKED'`, `humanLabel: 'unknown'`, and `ageSensitiveLabelsAllowed: false`.
+- **Tests (`testing-system/tests/v5-research-bundle.test.mjs`):**
+  - Verified valid export isolation (no `evaluatorAliasMap`, `evaluatorPrivate`, `manifest`, or raw IDs), scope/pilot/manifest/canary/enum rejections, `inconclusive-incomplete-evidence` on missing observations, and 100% Draft 2020-12 schema equivalence against Python `jsonschema` (`4.26.0`, 7 cases).
+- **Review Package (`V5_HUMAN_REVIEW_PACKAGE.md`):**
+  - Updated §4 with the completed offline bundle scaffold and explicit note that User accepted Data Owner for the synthetic pilot while dataset-level ownership/release approval, Model Owner (`UNASSIGNED`), and two Independent Reviewers (`UNASSIGNED`) remain open; `T5.3`/`T5.5` remain `BLOCKED`.
+- **Verified Commands & Outcomes (0 failures, 0 skips):**
+  - `cd testing-system; node --test tests/v5-research-bundle.test.mjs` → exit `0`, **3/3 passed** (`446.80 ms`).
+  - `cd shared-contracts; npm test` → exit `0`, **19/19 passed** (`124.54 ms`).
+  - `cd generator; npm test` → exit `0`, **54/54 passed** (`25144.99 ms`).
+  - `cd testing-system; npm test` → exit `0`, **133/133 passed** (`19613.54 ms`, Docker daemon active).
+- **Limitations & Remaining Gates:** No pilot/campaign run, no hosted model calls, no `v4` training, no dataset release, no P3 start. `T5.3`/`T5.5` remain `BLOCKED`; `v4` remains `INCONCLUSIVE`; `v5` remains `unreviewed-research-only`. Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+
+---
+
+### P5 Minimal Investigator View for Synthetic Findings (2026-12-16)
+- **Owner-Scoped Findings API (`incident-service/src/incidents.mjs`, `incident-service/src/server.mjs`):**
+  - Added `POST /v1/incidents/:incidentId/findings` and `GET /v1/incidents/:incidentId/findings` requiring an active incident and `ownerToken` (`role === 'owner'`). Rejects participant tokens (`403 owner-role-required`), cross-incident tokens (`403 cross-incident-access-denied`), closed incidents (`403 incident-closed`), invalid `finding:v1` payloads (`400`), and duplicate `findingId`s (`409`).
+- **Accessible Investigator View (`incident-web/src/investigator-view.mjs`, `incident-web/src/client.mjs`, `incident-web/src/index.html`, `incident-web/src/app.mjs`):**
+  - Added `#investigator-view` below the participant workspace, preserving the participant join/marker/message/map/video flow. Renders loading, empty, error (`role="alert"`), and semantic `<table>` (`<caption>`, `<th scope="col">`) states for all four verdicts (`Verdict: PASS`, `Verdict: FAIL`, `Verdict: INCONCLUSIVE`, `Verdict: BLOCKED`), uncertainty, and service-returned evidence items, without model scores, charts, or real-time claims.
+- **Documentation (`README.md`):** Documented the new findings routes, owner-token boundary, and non-blind/research-only limitations.
+- **Verified Commands & Outcomes (0 failures, 0 skips):**
+  - `cd incident-service; npm test` → exit `0`, **29/29 passed** (`3977.85 ms`).
+  - `cd incident-web; npm test` → exit `0`, **20/20 passed** (`336.05 ms`).
+  - `cd testing-system; npm test` → exit `0`, **134/134 passed** (`23756.56 ms`, Chromium + Docker active, including `tests/investigator-view-e2e.test.mjs`).
+- **Limitations & Remaining Gates:** Synthetic findings only; no ML score/SHAP chart or human review persistence yet. `T5.3`/`T5.5` remain `BLOCKED`; `v5` remains non-blind and research-only; `v4` remains unapproved. Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+
 ### Audit of manifest path aliases and Docker cleanup continuation
 
 Docker cleanup now checks the immutable container ID after failed removal rather than relying on a possibly reassigned name. Manifest validation rejects Windows trailing-dot aliases and reserved device names, checks optional planned run IDs against lineage, and prevents a recorded pilot run ID from also appearing in a release split. The first focused run caught a temporary pair-key initialization error introduced in this audit; it was fixed and rerun successfully. Focused tests 18/18; testing-system 127/127 with Docker, zero skips. Local hashes and tokens remain unauthenticated and TOCTOU risks remain; T5.3/T5.5 stay BLOCKED. No pilot/campaign, training, hosted calls or adjudication.
+
+### Audit of v5 manifest and correlated-evidence schemas
+
+The new runtime validators did not enforce several schema constraints, and the correlated-evidence schema left nested timeline objects open. Added nested closed shapes, safe-integer bounds, field/type/length and digest validation, and required schema validation for explicitly versioned manifests; unversioned legacy manifest handling remains supported. Malformed input event IDs are represented as null in incomplete-observation output. Both schemas pass Draft 2020-12 meta-schema validation; five sampled evidence schema/runtime cases matched, not an exhaustive equivalence proof. Focused tests passed 19/19 and testing-system passed 128/128 with Docker, no skips. No pilot, campaign, model training, hosted calls or human adjudication. T5.3/T5.5 remain BLOCKED.
+
+### Offline foundation for future P3–P7 implementation
+
+Added opt-in dependency-free research helpers for scoped as-of observation windows, evidence-referenced chart points with explicit gaps, relative recorded replay timing, and an unverified prerequisite report. They do not authenticate scope, train models, parse flight logs, implement P4 persistence or deploy P5 services; P1 isolation and P2 dataset release gates remain open. Updated the plan status and README. `python -B -m unittest discover -s foundation/tests -v` passed 4/4; `git diff --check` passed. No pilot, campaign, hosted call, model training, or protected-data access.
+
+### Audit of v5 schema-equivalence and reviewer packet
+
+Reviewer packet now validates allowed projection values and opaque alias forms, rejects unapproved rubric versions, and replaces arbitrary caller clock-method text with a generic marker. Rubric requires independently reviewed timing for age-sensitive labels. Schema differential runner forces UTF-8 on Windows and treats unexpected subprocess failures as failures instead of missing-dependency skips. Clarified that the user accepted data ownership for the synthetic pilot, not an automatic later dataset release assignment. Focused tests initially exposed Windows stdin encoding mismatch; after correction 12/12 passed. Testing-system npm test passed 130/130 with Docker, no skips. Finite schema equivalence fixtures and local packet checks do not prove blindness or authenticated provenance. No pilot/campaign, training or hosted calls; T5.3/T5.5 remain BLOCKED.
+
+---
+
+### Demo-Facing Slice: Defect Demo Connected to Owner-Scoped Investigator View (2026-12-16)
+- **Owner-Authorized Artifact Import (`incident-service/src/incidents.mjs`, `incident-service/src/server.mjs`):**
+  - Extended `POST /v1/incidents/:incidentId/findings` (`readJsonBody(req, 131072)` for findings only) with bounded manifest + SHA-256 verification (`verifyImportedTestArtifact`), enforcing `owner` role, active incident, `FINALIZED` manifest digest match, `manifest.incidentId === incidentId`, `manifest.runId === finding.runId`, `findingSha256` match, and per-artifact byte-length/SHA-256 verification. Rejects tampered, missing, cross-run, and cross-incident artifacts, and explicitly records `sourceKind: 'imported-test-artifact'`, `integrityStatus: 'local-sha256-verified-bytes-only'`, and `provenanceStatus: 'unauthenticated-local-integrity-only'` (distinct from `'manual-summary'`).
+- **Investigator View (`incident-web/src/investigator-view.mjs`):**
+  - Updated `#investigator-view` to distinguish `Source: Imported test artifact` (`Local SHA-256 verified bytes only (unauthenticated provenance; ...)`) from `Source: Manual owner summary` (`Unverified summary`), while preserving `PASS`/`FAIL`/`INCONCLUSIVE`/`BLOCKED` verdicts and missing-evidence disclosures.
+- **Reproducible Defect-to-Investigator Demo (`testing-system/src/defect-import.mjs`, `testing-system/e2e/defect-investigator-demo.mjs`, `DEMO_RUNBOOK.md`):**
+  - Reuses the 4 controlled healthy/defect cases (`marker-healthy`, `marker-defect`, `position-healthy`, `position-defect`), packages each `finding:v1` + evidence into a `createRunArtifactStore` manifest, imports them via `ownerToken` into an isolated loopback `incident-service`, and cleans up temporary data on exit (`--serve` keeps the isolated UI running until `Ctrl+C`).
+- **Verified Commands & Outcomes (0 failures, 0 skips):**
+  - `node testing-system/e2e/defect-investigator-demo.mjs` → exit `0` (`marker-healthy`: `PASS`, `marker-defect`: `FAIL`, `position-healthy`: `PASS`, `position-defect`: `FAIL`; all `importStatus: 201`).
+  - `npm --prefix incident-service test` → exit `0`, **30/30 passed** (`5837.18 ms`).
+  - `npm --prefix incident-web test` → exit `0`, **20/20 passed** (`423.85 ms`).
+  - `npm --prefix testing-system test` → exit `0`, **134/134 passed** (`29647.48 ms`, Chromium + Docker active).
+- **Limitations:** Local SHA-256 digests establish byte integrity only, not independently authenticated provenance; `v5` remains non-blind/research-only, `T5.3`/`T5.5` remain `BLOCKED`, and `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+
+---
+
+### Evidence Drill-Down for Owner-Scoped Investigator Demo (2026-12-16)
+- **Retained Evidence & Owner-Scoped Read Path (`incident-service/src/incidents.mjs`, `incident-service/src/server.mjs`):**
+  - Retained verified `importedEvidenceBlobs` (bounded `<= 65536` bytes per artifact) bound to `(incidentId, findingId, runId, refId)` at import, stripped them from `GET /v1/incidents/:incidentId/findings`, and added `GET /v1/incidents/:incidentId/findings/:findingId/evidence/:refId` (`getFindingEvidence`). Enforces `owner` role, active incident (403 after closure), `ID_RE` path safety (no arbitrary filesystem paths/URLs), and re-verifies byte length + SHA-256 on every read (`409 evidence-digest-mismatch` on persisted tampering).
+- **Accessible Drill-Down UI (`incident-web/src/investigator-view.mjs`, `client.mjs`, `app.mjs`, `index.html`):**
+  - Added keyboard-accessible `.evidence-toggle-btn` (`aria-expanded`, focus preservation) rendering loading, error (`role="alert"`), extracted source/service/browser observations, and escaped `<pre class="evidence-json">` payloads, preserving the distinction between owner-written summaries and artifact contents.
+- **Verified Commands & Outcomes (0 failures, 0 skips):**
+  - `node testing-system/e2e/defect-investigator-demo.mjs` → exit `0` (`marker-healthy`: `PASS`, `marker-defect`: `FAIL`, `position-healthy`: `PASS`, `position-defect`: `FAIL`; all `importStatus: 201`).
+  - `npm --prefix incident-service test` → exit `0`, **31/31 passed** (`5941.22 ms`).
+  - `npm --prefix incident-web test` → exit `0`, **20/20 passed** (`400.94 ms`).
+  - `npm --prefix testing-system test` → exit `0`, **134/134 passed** (`26453.52 ms`, Chromium + Docker active).
+- **Limitations:** Local SHA-256 digests establish byte integrity only, not independently authenticated provenance; `v5` remains unreviewed research and `T5.3`/`T5.5` remain `BLOCKED`. Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.

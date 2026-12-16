@@ -144,12 +144,16 @@ export function validateV5CorrelatedEvidence(raw) {
   const str = (v) => typeof v === 'string' && v.length > 0;
   const seq = (v) => Number.isSafeInteger(v) && v >= 0;
   const domain = (v) => ['source', 'service', 'browser'].includes(v);
+  const observation = (v, scope, sequence, time) => shape(v, [scope, sequence, time]) && str(v[scope]) && seq(v[sequence]) && Number.isFinite(v[time]) && v[time] >= 0;
+  const browser = (v) => observation(v, 'participantAliasId', 'observedSeq', 'browserMonotonicMs');
   if (raw.missingObservations.some((v) => !shape(v, ['eventId', 'missingDomains']) || !str(v.eventId) || !Array.isArray(v.missingDomains) || !v.missingDomains.every(str))
     || raw.duplicateEvents.some((v) => !shape(v, ['domain', 'eventId', 'seq']) || !domain(v.domain) || !str(v.eventId) || !seq(v.seq))
     || raw.outOfOrderEvents.some((v) => !shape(v, ['domain', 'scope', 'eventId', 'seq', 'prevSeq']) || !domain(v.domain) || !str(v.scope) || !str(v.eventId) || !seq(v.seq) || !seq(v.prevSeq))
     || raw.incompleteObservations.some((v) => !shape(v, ['domain', 'index', 'eventId'], ['reason']) || !domain(v.domain) || !seq(v.index) || !(v.eventId === null || typeof v.eventId === 'string') || (Object.hasOwn(v, 'reason') && typeof v.reason !== 'string'))
     || raw.timeline.some((v) => !shape(v, ['eventId', 'source', 'service', 'browser', 'browsers', 'correlated']) || !str(v.eventId)
-      || ![v.source, v.service, v.browser].every((x) => x === null || object(x)) || !Array.isArray(v.browsers) || typeof v.correlated !== 'boolean')) {
+      || !(v.source === null || observation(v.source, 'sourceAttemptId', 'sourceSeq', 'sourceMonotonicMs'))
+      || !(v.service === null || observation(v.service, 'incidentId', 'incidentSeq', 'receivedAtUtcMs'))
+      || !(v.browser === null || browser(v.browser)) || !Array.isArray(v.browsers) || !v.browsers.every(browser) || typeof v.correlated !== 'boolean')) {
     return { ok: false, error: 'invalid-correlated-array-item' };
   }
   return { ok: true };

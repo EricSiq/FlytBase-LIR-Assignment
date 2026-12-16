@@ -15,6 +15,16 @@ import {
   prioritizeAuthorizedMessages,
 } from '../src/state.mjs';
 
+test('incident elapsed time uses server snapshot and local monotonic duration, with explicit uncertainty', () => {
+  const joined = applySnapshot(createInitialViewState(), { incidentId: 'inc', status: 'active', elapsedMsAtSnapshot: 61000 }, 500);
+  const connected = { ...joined, connectionStatus: 'connected' };
+  assert.match(renderParticipantView(connected, 1, 2500), /Incident: active at last snapshot\. Elapsed: 0h 01m 03s \(estimate from server snapshot\)/);
+  assert.match(renderParticipantView({ ...connected, connectionStatus: 'reconnecting' }, 1, 9000), /Elapsed: 0h 01m 01s \(at last snapshot; connection interrupted\)/);
+  assert.match(renderParticipantView(connected, 1, 400), /Elapsed: Unavailable/);
+  const missing = applySnapshot(connected, { status: 'active' }, 1000);
+  assert.match(renderParticipantView(missing, 1, 2000), /Elapsed: Unavailable/);
+});
+
 test('marker form keeps escaped draft values and requires a joined participant', () => {
   const view = { ...createInitialViewState(), markerDraft: { label: '<unsafe>', lat: '18.5', lon: '73.6' } };
   const idle = renderParticipantView(view);

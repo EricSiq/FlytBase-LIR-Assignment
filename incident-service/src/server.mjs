@@ -15,6 +15,7 @@ const STATIC_UI_FILES = new Map([
   ['/src/app.mjs', { path: join(REPO_ROOT, 'incident-web/src/app.mjs'), type: 'application/javascript; charset=utf-8' }],
   ['/src/client.mjs', { path: join(REPO_ROOT, 'incident-web/src/client.mjs'), type: 'application/javascript; charset=utf-8' }],
   ['/src/synthetic-video-player.mjs', { path: join(REPO_ROOT, 'incident-web/src/synthetic-video-player.mjs'), type: 'application/javascript; charset=utf-8' }],
+  ['/src/investigator-view.mjs', { path: join(REPO_ROOT, 'incident-web/src/investigator-view.mjs'), type: 'application/javascript; charset=utf-8' }],
   ['/src/state.mjs', { path: join(REPO_ROOT, 'incident-web/src/state.mjs'), type: 'application/javascript; charset=utf-8' }],
   ['/generator/src/demo-presets.mjs', { path: join(REPO_ROOT, 'generator/src/demo-presets.mjs'), type: 'application/javascript; charset=utf-8' }],
   ['/shared-contracts/src/validate.mjs', { path: join(REPO_ROOT, 'shared-contracts/src/validate.mjs'), type: 'application/javascript; charset=utf-8' }],
@@ -39,12 +40,12 @@ function readBearerToken(req) {
   return match ? match[1] : null;
 }
 
-async function readJsonBody(req) {
+async function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
   const chunks = [];
   let total = 0;
   for await (const chunk of req) {
     total += chunk.length;
-    if (total > MAX_BODY_BYTES) return { ok: false, status: 413, error: 'payload-too-large' };
+    if (total > maxBytes) return { ok: false, status: 413, error: 'payload-too-large' };
     chunks.push(chunk);
   }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
@@ -138,7 +139,14 @@ export function createIncidentServer(rawEnv = process.env, { videoFactory = crea
       return sendJson(res, out.status, out.body);
     }
 
-    const incMatch = /^\/v1\/incidents\/([A-Za-z0-9._-]{1,80})(?:\/(join|close|stream|markers|messages|position|history))?$/.exec(path);
+    const evidenceMatch = /^\/v1\/incidents\/([A-Za-z0-9._-]{1,80})\/findings\/([A-Za-z0-9._-]{1,80})\/evidence\/([A-Za-z0-9._-]{1,80})$/.exec(path);
+    if (evidenceMatch) {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: 'method-not-allowed' });
+      const out = manager.getFindingEvidence(evidenceMatch[1], readBearerToken(req), evidenceMatch[2], evidenceMatch[3]);
+      return sendJson(res, out.status, out.body);
+    }
+
+    const incMatch = /^\/v1\/incidents\/([A-Za-z0-9._-]{1,80})(?:\/(join|close|stream|markers|messages|position|history|findings))?$/.exec(path);
     if (!incMatch) return sendJson(res, 404, { error: 'not-found' });
 
     const [, incidentId, action] = incMatch;
@@ -182,6 +190,19 @@ export function createIncidentServer(rawEnv = process.env, { videoFactory = crea
       if (!body.ok) return sendJson(res, body.status, { error: body.error });
       const out = manager.addMessage(incidentId, token, body.value);
       return sendJson(res, out.status, out.body);
+    }
+    if (action === 'findings') {
+      if (req.method === 'GET') {
+        const out = manager.getFindings(incidentId, token);
+        return sendJson(res, out.status, out.body);
+      }
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req, 131072);
+        if (!body.ok) return sendJson(res, body.status, { error: body.error });
+        const out = manager.addFinding(incidentId, token, body.value);
+        return sendJson(res, out.status, out.body);
+      }
+      return sendJson(res, 405, { error: 'method-not-allowed' });
     }
     if (req.method === 'POST' && action === 'close') {
       const out = manager.closeIncident(incidentId, token);

@@ -82,7 +82,17 @@ test('demo controls preserve focus, update recipients and clear accepted Enter s
     await page.getByLabel('Marker label').fill('Synthetic marker');
     await page.getByLabel('Latitude').fill('18.5');
     await page.getByLabel('Longitude').fill('73.6');
+    let releaseMarker;
+    const markerGate = new Promise((resolve) => { releaseMarker = resolve; });
+    await page.route('**/v1/incidents/*/markers', async (route) => {
+      await markerGate;
+      await route.continue();
+    });
     await page.getByLabel('Marker label').press('Enter');
+    try {
+      await page.waitForFunction(() => document.querySelector('#marker-status')?.textContent.includes('Sharing'));
+      assert.equal(await page.getByLabel('Marker label').isDisabled(), true, 'focused marker input must be disabled while sharing');
+    } finally { releaseMarker(); }
     await page.waitForFunction(() => document.querySelector('#marker-status')?.textContent.includes('Marker accepted'));
     for (const label of ['Marker label', 'Latitude', 'Longitude']) assert.equal(await page.getByLabel(label).inputValue(), '');
 

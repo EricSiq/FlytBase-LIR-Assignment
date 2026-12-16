@@ -1,7 +1,7 @@
 
 # Prioritized Implementation Plan: Explainable ML, Streaming Audit, Frontend/Docker, and Real Data Engine
 
-**Status:** Proposed engineering blueprint (16 December 2026). Implements the strategic direction in [FOUR_ASPECT_AUDIT.md](FOUR_ASPECT_AUDIT.md). No new code has been written or executed under this plan yet.  
+**Status:** Engineering blueprint with P0–P2 research and contract work underway. P1 isolation and P2 dataset release gates remain open; later phases are not complete. Small opt-in, offline P3/P5/P6/P7 primitives live in [foundation/README.md](foundation/README.md); they do not establish deployment, training, evaluation or gate approval. See [ExecutionLog.md](ExecutionLog.md) for dated verification and current limitations.
 **References:** [Tasks.md](Tasks.md), [ExecutionLog.md](ExecutionLog.md), [DATASET_V4_REVISED_PLAN.md](generator/docs/DATASET_V4_REVISED_PLAN.md), [tools.v1.json](testing-system/contracts/tools.v1.json), [finding.schema.json](testing-system/contracts/finding.schema.json), [artifact-store.mjs](testing-system/src/artifact-store.mjs), [brokered-investigation.mjs](testing-system/src/brokered-investigation.mjs), and [app.mjs](incident-web/src/app.mjs).
 
 ---

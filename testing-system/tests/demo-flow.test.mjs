@@ -27,6 +27,7 @@ test('clean two-browser demo: drone, marker, targeted message and reconnect reco
       await page.fill('input[name="participantName"]', name);
       await page.click('#join-form button[type="submit"]');
       await page.waitForSelector('[data-join-status="joined"][data-connection="connected"]');
+      await page.waitForFunction(() => document.querySelector('#incident-status-summary')?.textContent.includes('estimate from server snapshot'));
       await page.waitForFunction(() => document.querySelector('#drone-selection')?.options.length === 2);
       await page.selectOption('#drone-selection', 'drone-2');
       await page.waitForSelector('#map-panel[data-selected-entity-id="drone-2"]');
@@ -38,10 +39,12 @@ test('clean two-browser demo: drone, marker, targeted message and reconnect reco
     assert.equal(await select.evaluate((el) => el === window.__demoActiveControl && document.activeElement === el), true);
     await pageA.context().setOffline(true);
     await pageA.waitForSelector('[data-connection="reconnecting"]');
+    assert.match(await pageA.locator('#incident-status-summary').innerText(), /at last snapshot; connection interrupted/);
     assert.equal(await select.evaluate((el) => el === window.__demoActiveControl && document.activeElement === el), true);
     assert.match(await pageA.locator('#drone-panel').innerText(), /state disconnected/);
     await pageA.context().setOffline(false);
     await pageA.waitForSelector('[data-connection="connected"]');
+    await pageA.waitForFunction(() => document.querySelector('#incident-status-summary')?.textContent.includes('estimate from server snapshot'));
     await pageA.locator('#marker-form input[name="lat"]').focus();
     await pageA.locator('#marker-form input[name="lat"]').evaluate((el) => { window.__demoActiveControl = el; });
     await pageA.waitForTimeout(1500);

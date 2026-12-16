@@ -30,6 +30,31 @@ export async function fetchIncidentHistory(baseUrl, { incidentId, token, sinceSe
   return body;
 }
 
+/** Fetches owner-authorized synthetic testing findings for one incident. */
+export async function fetchIncidentFindings(baseUrl, { incidentId, token }) {
+  const res = await fetch(`${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/findings`, {
+    headers: { authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || `findings-failed-${res.status}`);
+  return body;
+}
+
+/** Fetches owner-authorized, SHA-256-reverified synthetic evidence bytes for one finding reference. */
+export async function fetchFindingEvidence(baseUrl, { incidentId, token, findingId, refId }) {
+  const res = await fetch(
+    `${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/findings/${encodeURIComponent(findingId)}/evidence/${encodeURIComponent(refId)}`,
+    {
+      headers: { authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    },
+  );
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || `evidence-failed-${res.status}`);
+  return body;
+}
+
 export async function postSharedMarker(baseUrl, { incidentId, token, label, lat, lon, clientEventId }) {
   const res = await fetch(`${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/markers`, {
     method: 'POST',

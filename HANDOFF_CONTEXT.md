@@ -6,6 +6,8 @@ This is a compact handoff, not a substitute for checking the current code, worki
 
 Live Incident Response is a local synthetic prototype for sharing an incident picture among responders, alongside a product-aware testing system. The aim is to make updates, access, freshness and test findings understandable and traceable. It is a demonstration and research prototype, not an operational emergency-response system.
 
+**Current priority:** Run a focused sprint toward the highest-quality internship submission and demo, guided by the project requirement PDFs and the four-aspect audit. Prioritize technically impressive, reliable, end-to-end features and a compelling, evidence-backed presentation over repeated research-fixture hardening. Review the actual requirements and code before choosing work; communicate limitations honestly and do not promise a hiring outcome. Keep v5 research-only and address release/blindness gates when the required decisions and reviewers are available.
+
 Preserve `flytbase-ahc-swe-qa-hackathon/` as a protected reference: read-only inspection is permitted, but do not modify it, install into it, run it, mount it, or use it as a test target. New work belongs in the root-level project packages or the independent `generator/` runtime. Respect uncommitted user changes; inspect `git status` before edits. Do not expose credentials or send real incident data externally.
 
 ## Implemented workflow

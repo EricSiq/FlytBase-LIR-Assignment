@@ -32,6 +32,10 @@ The commands below use PowerShell from the repository root. The demo has been te
 
 See [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md) for manual incident creation, troubleshooting, and detailed demonstrations.
 
+### Investigator findings view (synthetic, owner-scoped)
+- **Routes:** `POST /v1/incidents/:incidentId/findings` and `GET /v1/incidents/:incidentId/findings` require an active incident and the incident's `ownerToken` (`403 owner-role-required` for participant tokens, `403 cross-incident-access-denied` for other incidents).
+- **UI (`#investigator-view` on `/`):** Displays synthetic `finding:v1` verdicts (`PASS`, `FAIL`, `INCONCLUSIVE`, `BLOCKED`), uncertainty, owner-submitted summaries, and inspectable imported JSON evidence. Run `node testing-system/e2e/defect-investigator-demo.mjs --serve` to import controlled demo findings into an isolated incident; select two imported findings for the same requirement to compare observations. The service stores bounded evidence bytes and rechecks local digests on read; summaries are not verified against their contents and hashes do not establish authenticated provenance. See [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md) for access and cleanup. No model score, feature explanation, chart, or real-time operational claim is presented; `v5` remains non-blind and research-only.
+
 ## Verify and demonstrate defects
 
 Run the package suites from the root:
@@ -76,7 +80,7 @@ Isolated scenarios ──► browser / source evidence ──► deterministic c
                                                    └─► bounded model investigation
 ```
 
-The service owns incident membership, scoped reads and writes, ordered events, and reconnect snapshots. The browser retains last-known information and reports freshness per item rather than treating a connected stream as proof that all data is current. The map is a fixed-zoom view with a coordinate fallback; selected drone identity is shared with telemetry and the synthetic sample. Client receipt and participant acknowledgement are reported separately.
+The service owns incident membership, scoped reads and writes, ordered events, and reconnect snapshots. The incident briefing shows last-reported status and an elapsed-time estimate from the server snapshot plus the browser's local monotonic duration; during a disconnect it shows the elapsed time at the last snapshot. This is not a synchronized clock measurement. The browser retains last-known information and reports freshness per item rather than treating a connected stream as proof that all data is current. The map is a fixed-zoom view with a coordinate fallback; selected drone identity is shared with telemetry and the synthetic sample. Client receipt and participant acknowledgement are reported separately.
 
 The testing system compares source, service, and browser observations and returns `PASS`, `FAIL`, `INCONCLUSIVE`, or `BLOCKED` according to available evidence. A permission-restricted Node child accesses scoped tools and model providers through a broker. Research tests also run the actual investigator worker and loop in a restricted Docker container with a mocked model and host-side broker. These tests are not a production deployment or an independent isolation review. Artifact manifests contain local integrity hashes, not independently authenticated provenance.
 
@@ -89,6 +93,8 @@ The testing system compares source, service, and browser observations and return
 | [`incident-web/`](incident-web/) | Participant interface, map and coordinate view, messaging, telemetry, and synthetic video. |
 | [`testing-system/`](testing-system/) | Isolated scenarios, browser evidence, deterministic checks, model adapters, and findings. |
 | [`generator/`](generator/) | Synthetic telemetry campaign planner, workers, reconciliation, and a copied simulator runtime. |
+| [`foundation/`](foundation/README.md) | Offline research primitives for scoped windows, evidence-backed chart points, relative replay timing, and unverified readiness reporting. |
+| [`ml-engine/`](ml-engine/README.md) | Offline, toy-data-only explainable logistic triage prototype; not an evaluated or deployed model. |
 | [`flytbase-ahc-swe-qa-hackathon/`](flytbase-ahc-swe-qa-hackathon/) | Protected reference cockpit; new components must not modify it. |
 
 [DesignDoc.md](DesignDoc.md) describes the intended architecture and decisions; [requirements.md](requirements.md) tracks requirements and verification; [Tasks.md](Tasks.md) records remaining work. The [submission draft](SUBMISSION_DRAFT.md) summarizes the current results.

@@ -74,6 +74,18 @@ The first five exercise telemetry delay, packet loss, viewer disconnect, refused
 
 From the root, run `node testing-system/e2e/defect-demo.mjs`. It creates four separate temporary loopback instances and prints each verdict, requirement, reason and path to retained synthetic browser evidence. Expected results are marker healthy `PASS`, missing-marker defect `FAIL` (FR-4.3), position healthy `PASS`, and older-position-after-reconnect defect `FAIL` (FR-2.2). It exits nonzero when a case is blocked, lacks evidence, cites the wrong requirement or disagrees with the expected verdict. The folder is in the operating system's temporary directory; save evidence elsewhere if needed before routine cleanup. These are controlled defects, not a production defect-rate measurement.
 
+### Inspect imported defect findings in the Investigator View
+
+To run those same four controlled healthy/defect cases and import their manifest-verified `finding:v1` results into an isolated loopback `incident-service` for inspection in `#investigator-view`:
+
+```powershell
+node testing-system/e2e/defect-investigator-demo.mjs --serve
+```
+
+The command creates a fresh isolated incident on an OS-assigned loopback port, packages each case for that destination incident, verifies each case's `finding:v1` and evidence SHA-256 digests against the locally created `FINALIZED` `manifest.json`, imports them using the incident's `ownerToken`, and prints the local URL, `Incident ID`, and `Owner token` (synthetic demo only; do not share or reuse). Open the printed URL, scroll to **Investigator findings (synthetic, owner-scoped)**, paste the `Incident ID` and `Owner token`, and select **Load synthetic findings**. Imported artifacts display local byte-integrity metadata, not independently authenticated provenance, and displayed owner summaries are not checked against artifact contents. Select **Inspect evidence: `<refId>`** on any imported healthy or defect row to expand the owner-authorized, SHA-256-reverified source/service/browser observations and escaped JSON payload (`GET /v1/incidents/:incidentId/findings/:findingId/evidence/:refId`). Press `Ctrl+C` to stop the isolated server and clean up all temporary data; omit `--serve` for a non-interactive check that exits immediately after cleanup.
+
+Under **Compare findings**, choose the PASS and FAIL results for the same requirement and select **Compare evidence**. The view reads the first imported evidence artifact for each selected finding and shows the recorded observations side by side. The two cases are separate synthetic runs; matching requirement IDs alone do not prove a matched or independently reviewed evaluation.
+
 ## Model investigation and offline fallback
 
 For a reliable offline presentation, run `node testing-system/e2e/recorded-model-demo.mjs`. It verifies the historical synthetic GPT-OSS artifacts, shows model verdicts, tool names and evidence references, and runs the current deterministic position check. That real recording predates the broker and random case order; its manifests use an outdated requirement ID. It is neither blind nor evidence of general accuracy.
