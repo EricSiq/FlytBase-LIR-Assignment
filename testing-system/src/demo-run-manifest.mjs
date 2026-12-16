@@ -7,6 +7,7 @@ const sources = {
   investigatorView: new URL('../../incident-web/src/investigator-view.mjs', import.meta.url),
   mlBroker: new URL('./ml-evidence-broker.mjs', import.meta.url),
   toyModel: new URL('../../ml-engine/toy-model.v1.json', import.meta.url),
+  replayWorker: new URL('../../foundation/replay_worker.py', import.meta.url),
 };
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -25,5 +26,5 @@ export function createDemoRunManifest({ incidentId, findings }) {
     });
     return { findingId: item.findingId, runId: item.runId, artifacts };
   });
-  return { schemaVersion: 1, sourceType: 'synthetic', incidentId, datasetStatus: 'no-training-dataset-used', modelVersion: 'toy-logistic-v1', modelStatus: 'toy-trained-uncalibrated-research-only', blindEvaluationStatus: 'BLOCKED', provenanceStatus: 'unauthenticated-local-integrity-only', nodeVersion: process.version, codeHashes: Object.fromEntries(Object.entries(sources).map(([name, path]) => [name, hash(readFileSync(path))])), findings: entries };
+  return { schemaVersion: 1, sourceType: 'synthetic', replaySource: 'synthetic', replayWorkerImage: 'lir-replay-worker:local', replayWorkerVersion: 'replay-worker-v1', incidentId, datasetStatus: 'no-training-dataset-used', modelVersion: 'toy-logistic-v1', modelStatus: 'toy-trained-uncalibrated-research-only', blindEvaluationStatus: 'BLOCKED', provenanceStatus: 'unauthenticated-local-integrity-only', nodeVersion: process.version, codeHashes: Object.fromEntries(Object.entries(sources).map(([name, path]) => [name, hash(readFileSync(path))])), findings: entries };
 }

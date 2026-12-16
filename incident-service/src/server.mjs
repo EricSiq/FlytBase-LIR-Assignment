@@ -13,7 +13,7 @@ import { createSyntheticVideoSamples } from './synthetic-video.mjs';
 import { createScopedController } from '../../testing-system/src/controller.mjs';
 import { createEvidenceAdvisoryHandler, validToyInferenceResult } from '../../testing-system/src/ml-evidence-broker.mjs';
 import { startToyMlService } from '../../testing-system/src/ml-service.mjs';
-import { createSyntheticReplay } from './synthetic-replay.mjs';
+import { createWorkerBackedReplay } from './synthetic-replay.mjs';
 import { createDemoStreaming } from './outbox-stream.mjs';
 import { withRequestTrace } from './request-trace.mjs';
 import { createObservationRegistry } from './observation-registry.mjs';
@@ -74,7 +74,7 @@ async function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
 /**
  * Creates an isolated, loopback-only incident-service HTTP/SSE server.
  */
-export function createIncidentServer(rawEnv = process.env, { videoFactory = createSyntheticVideoSamples, enableDemoJoinPresets = false, mlServiceFactory = startToyMlService, streamingFactory = createDemoStreaming } = {}) {
+export function createIncidentServer(rawEnv = process.env, { videoFactory = createSyntheticVideoSamples, enableDemoJoinPresets = false, mlServiceFactory = startToyMlService, streamingFactory = createDemoStreaming, replayWorkerLauncher } = {}) {
   const config = loadConfig(rawEnv);
   const targetNonce = rawEnv.INCIDENT_TARGET_NONCE || randomBytes(16).toString('hex');
   const store = rawEnv.INCIDENT_STORE_MODE === 'postgres-async' && rawEnv.INCIDENT_PG_ALLOW_ISOLATED === '1'
@@ -216,16 +216,28 @@ export function createIncidentServer(rawEnv = process.env, { videoFactory = crea
       if (!['GET', 'POST'].includes(req.method)) return sendJson(res, 405, { error: 'method-not-allowed' });
       const auth = manager.getFindings(replayMatch[1], readBearerToken(req));
       if (auth.status !== 200) return sendJson(res, auth.status, auth.body);
-      if (!syntheticReplays.has(replayMatch[1])) syntheticReplays.set(replayMatch[1], createSyntheticReplay());
+      if (!syntheticReplays.has(replayMatch[1])) {
+        if (syntheticReplays.size >= 100) syntheticReplays.delete(syntheticReplays.keys().next().value);
+        syntheticReplays.set(replayMatch[1], createWorkerBackedReplay({ launchWorker: replayWorkerLauncher }));
+      }
       const replay = syntheticReplays.get(replayMatch[1]);
-      if (req.method === 'GET') return sendJson(res, 200, replay.snapshot());
+      if (req.method === 'GET') {
+        const result = await replay.snapshot();
+        const recheck = manager.getFindings(replayMatch[1], readBearerToken(req));
+        if (recheck.status !== 200) return sendJson(res, recheck.status, recheck.body);
+        return sendJson(res, result.status, result.body);
+      }
       const body = await readJsonBody(req);
       if (!body.ok) return sendJson(res, body.status, { error: body.error });
       const recheck = manager.getFindings(replayMatch[1], readBearerToken(req));
       if (recheck.status !== 200) return sendJson(res, recheck.status, recheck.body);
       if (!Object.keys(body.value).every((key) => ['action', 'speed'].includes(key)) || (body.value.action !== 'speed' && Object.hasOwn(body.value, 'speed'))) return sendJson(res, 400, { error: 'invalid-replay-control' });
-      try { return sendJson(res, 200, replay.control(body.value.action, body.value.speed)); }
+      let result;
+      try { result = await replay.control(body.value.action, body.value.speed); }
       catch { return sendJson(res, 400, { error: 'invalid-replay-control' }); }
+      const postRecheck = manager.getFindings(replayMatch[1], readBearerToken(req));
+      if (postRecheck.status !== 200) return sendJson(res, postRecheck.status, postRecheck.body);
+      return sendJson(res, result.status, result.body);
     }
     const advisoryMatch = /^\/v1\/incidents\/([A-Za-z0-9._-]{1,80})\/findings\/([A-Za-z0-9._-]{1,80})\/evidence\/([A-Za-z0-9._-]{1,80})\/advisory$/.exec(path);
     if (advisoryMatch) {
@@ -396,6 +408,7 @@ export function createIncidentServer(rawEnv = process.env, { videoFactory = crea
     }
     if (req.method === 'POST' && action === 'close') {
       const out = await manager.closeIncident(incidentId, token);
+      if (out.status === 200) syntheticReplays.delete(incidentId);
       return sendJson(res, out.status, out.body);
     }
 

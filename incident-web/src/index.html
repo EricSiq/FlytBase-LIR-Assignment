@@ -112,6 +112,11 @@
     .journey-stages { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 12px 0 16px; }
     .journey-stages li { padding: 4px 10px; border: 1px solid #344454; border-radius: 999px; background: #101c29; font-size: .8rem; color: #dce7f6; }
     .sub-panel { margin-top: 18px; padding: 16px; border: 1px solid #344454; border-radius: 8px; background: #101c29; min-width: 0; max-width: 100%; }
+    .investigator-panels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 16px; align-items: start; }
+    .investigator-panels > .sub-panel { margin-top: 0; }
+    .investigator-jumps { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+    .investigator-jumps a { padding: 5px 10px; border: 1px solid #52708b; border-radius: 20px; }
+    @media (min-width: 1050px) { .investigator-panels { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .advisory-panel { margin-top: 10px; padding: 10px 12px; border-left: 3px solid #92c9ff; background: #0f1b28; border-radius: 0 6px 6px 0; }
     .chart-figure { margin: 12px 0; padding: 10px; background: #0b1220; border: 1px solid #273449; border-radius: 6px; overflow-x: auto; max-width: 100%; }
     .chart-figure figcaption { font-size: .82rem; color: #bdcad6; margin-bottom: 8px; }

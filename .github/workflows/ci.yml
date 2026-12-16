@@ -52,6 +52,9 @@ jobs:
           ffmpeg -hide_banner -loglevel error -filter_threads 1 -f lavfi -i testsrc=size=160x90:rate=10 -t 1 -c:v libx264 -threads 1 -preset ultrafast -pix_fmt yuv420p -movflags frag_keyframe+empty_moov -f mp4 pipe:1 >/dev/null
           node --input-type=module -e "import { chromium } from './generator/node_modules/playwright/index.mjs'; const browser = await chromium.launch({ headless: true }); await browser.close();"
 
+      - name: Build synthetic replay worker image
+        run: docker build -f foundation/Dockerfile.replay-worker -t lir-replay-worker:local foundation
+
       - name: Run shared-contracts tests
         run: npm --prefix shared-contracts test
 

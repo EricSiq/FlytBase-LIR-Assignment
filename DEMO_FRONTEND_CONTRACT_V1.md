@@ -16,15 +16,22 @@ This document describes existing response shapes and additive fields planned for
 
 `GET /v1/incidents/{incidentId}/audit-stream-status` returns `{ relayStatus, consumerStatus, counts: { total, pending, consumed } | null, backlog?, recentAudit?, components }`. `backlog` reports `publishedAwaitingConsumer` and `oldestPublishedAt`; these are database snapshots, not Kafka offset lag. `recentAudit` includes redacted category, outbox ID, optional sequence, trace context and consumed time. Connection/process states are unverified health indicators.
 
-`GET` or `POST /v1/incidents/{incidentId}/synthetic-replay` returns `{ sourceType: "synthetic", clockDomain: "relative-replay", sourceUtcMs: null, clockUncertaintyMs: null, positionMs, playing, speed, sample, points }`. `sample` is null or `{ offsetMs, lat, lon }`, in WGS84 degrees. `points` contains generated samples reached by the current replay position, each `{ offsetMs, lat, lon, evidenceRef }`; references identify these fixture samples, not stored imported artifacts. Missing or unsupported points remain absent. This is generated data, not a flight log.
+`GET` or `POST /v1/incidents/{incidentId}/synthetic-replay` returns `{ schemaVersion: 1, workerVersion: "replay-worker-v1", sourceType: "synthetic", fixtureId, clockDomain: "relative-replay", sourceUtcMs: null, clockUncertaintyMs: null, coordinateSystem: "WGS84", coordinateUnits: "degrees", evidenceRefKind: "synthetic-fixture-identifier", missingDataPolicy: "absent-not-interpolated", workerStatus: "ready", workerIsolation: "container-no-network-readonly", positionMs, playing, speed, sample, points }`. `sample` is null or `{ offsetMs, lat, lon }`, in WGS84 degrees. `points` contains generated samples reached by the current replay position, each `{ offsetMs, lat, lon, evidenceRef }`; `evidenceRef` values identify these fixture samples, not stored imported artifacts. Missing or unsupported points remain absent. On worker failure, timeout, or malformed output, the endpoint returns `503` with `{ error: "replay-worker-unavailable", reason, workerStatus: "unavailable", sourceType: "synthetic", clockDomain: "relative-replay", sourceUtcMs: null, clockUncertaintyMs: null }`. This is generated data, not a flight log.
 
 ## Evaluation
 
 `GET /v1/incidents/{incidentId}/evaluation-status` returns `{ schemaVersion: 1, status: "BLOCKED", reason: "approved-held-out-evaluation-unavailable", datasetStatus: "unapproved", blindEvaluationStatus: "BLOCKED", baselines: [] }`. Until independently approved data and labels exist, the frontend must display `BLOCKED` or an explicitly fabricated fixture-only report. Fixture results must state `datasetApproved: false`, `blindEvaluationStatus: "BLOCKED"` and `status: "fabricated-fixture-only-not-model-evaluation"`; they are not model performance.
 
-## UI behavior
+## UI behavior and error semantics
 
 Show loading, empty, unavailable and error states; do not infer missing scores, clocks, source points or stream success. Clear stale asynchronous responses after incident/token changes. Use escaped text, accessible chart/table equivalents and non-color status labels. No direct browser access to the internal ML service.
+
+Consistent status semantics across all investigator panels:
+- `401` / `403`: unauthorized, participant token, cross-incident, or closed-incident denial; clears/omits protected evidence and shows owner-authorization error.
+- `404`: missing finding, missing evidence reference, evicted observation window, or disabled optional feature (`INCIDENT_TOY_ML_ENABLED` / `INCIDENT_SYNTHETIC_REPLAY`).
+- `409`: local SHA-256 digest mismatch (`evidence-digest-mismatch`), evidence changed during check (`evidence-changed`), or insufficient server receipts (`insufficient-server-observations`).
+- `429`: bounded single-flight ML advisory busy (`toy-advisory-busy`).
+- `503` / degraded: `advisory-unavailable` (ML process offline/timeout; deterministic verdict unchanged), `replay-worker-unavailable` (`workerStatus: "unavailable"` on container failure/timeout/malformed output), or `audit-stream-status` `{ relayStatus: "unavailable", consumerStatus: "unknown", counts: null }`. Loading states (`status: "loading"`) are client-local only.
 # Owner-scoped local position receipt advisory (experimental)
 
 `POST /v1/incidents/:incidentId/observation-windows` with an owner bearer token

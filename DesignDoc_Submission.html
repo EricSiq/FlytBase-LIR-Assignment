@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Live Incident Response — Design</title>
+<style>
+@page{size:letter;margin:0.7in}
+body{font-family:Arial,sans-serif;font-size:10.5pt;line-height:1.32;color:#172033}
+h1{font-size:18pt;margin:0 0 8pt;color:#173a68}h2{font-size:12pt;margin:12pt 0 4pt;color:#173a68}
+p{margin:4pt 0}ul{margin:4pt 0;padding-left:18pt}li{margin:3pt 0}
+.notice{background:#edf3fa;padding:8pt;border-left:3pt solid #4275a8}
+.page{break-after:page}.page:last-child{break-after:auto}code{font-size:9pt}
+</style></head><body>
+<section class="page"><h1>Live Incident Response: Product-Aware Testing</h1>
+<p class="notice"><strong>Prototype and evidence scope.</strong> A local synthetic incident and testing system for demonstration. It is not approved for operational emergency response.</p>
+<h2>Problem and product</h2><p>Responders need a shared incident picture that preserves identity, context and freshness across reconnects. The app supports incident creation, joining, participant positions, shared markers, scoped text messages and closure.</p>
+<h2>Architecture</h2><ul>
+<li><strong>Contracts:</strong> Versioned schemas validate evidence, findings and toy inference. Clock domains and uncertainty are explicit.</li>
+<li><strong>Service:</strong> HTTP and server-sent events deliver ordered incident updates. Incident-scoped bearer tokens restrict access. JSON supports local use and an opt-in PostgreSQL path persists domain changes with outbox events.</li>
+<li><strong>Streaming:</strong> Kafka relays outbox events to an idempotent audit consumer. Delivery is at least once; owner-scoped status exposes pending and consumed counts.</li>
+<li><strong>Web:</strong> Participant and investigator views show connection state, findings, evidence, comparisons and non-destructive review notes.</li>
+<li><strong>Testing:</strong> Two-browser checks capture observations against deterministic requirements. Findings cite artifacts with local SHA-256 integrity checks.</li></ul>
+<h2>Investigator workflow</h2><p>Compare healthy and defective synthetic runs, inspect browser and service evidence, and record a separate owner review. Deterministic verdicts include PASS, FAIL, INCONCLUSIVE and BLOCKED. Missing evidence cannot establish a pass.</p>
+<h2>Replay and explanations</h2><p>A restricted Python container serves generated relative-time coordinates. The UI displays synchronized samples and a chart. A separate toy-trained ML engine explains signed raw-log-odds contributions. Finding-specific scoring abstains without authoritative scope and clock evidence.</p>
+</section>
+<section class="page"><h1>Verification, limitations and next steps</h1>
+<h2>Testing approach</h2><p>Browser tests cover two participants, marker convergence, messaging, reconnects and closure. Controlled marker suppression and older-position defects exercise deterministic checks. Stale-age conclusions remain inconclusive without measured clock bounds.</p>
+<p>Contract, service, UI and worker tests cover validation, access denial, tampered artifacts and failure handling. PostgreSQL/Kafka integration tests exercise outbox recovery and duplicate handling. The isolated demo launcher rehearses the integrated workflow.</p>
+<h2>Model and evidence limits</h2><p>The fixed toy model illustrates inference and explanations using hand-created examples. Its score is uncalibrated and has no validated predictive accuracy. The deterministic verdict remains separate. Local hashes verify bytes and do not authenticate provenance.</p>
+<p>v4 is unapproved for training. v5 remains non-blind research. Independent boundary review, label adjudication and release approval remain open. T5.3/T5.5 are blocked.</p>
+<h2>Deployment and safety</h2><p>Demo services use isolated local resources. The replay worker runs without network access and with a read-only filesystem. Generated coordinates are not recorded flight data. Real ULog ingestion requires rights and privacy clearance. Optional synthetic video is prerecorded and is not an upstream live feed.</p>
+<h2>Next steps</h2><p>Validate the deployed investigator boundary independently, establish measured clock bounds and adjudicate a family-disjoint dataset before reporting model performance. Replace demo persistence and identity mechanisms with production-grade services and test recovery under load.</p>
+<p><strong>Open decisions:</strong> Map tolerances and closed-incident review policy remain unapproved. Broader accessibility, load and real-log testing remain necessary.</p>
+</section></body></html>

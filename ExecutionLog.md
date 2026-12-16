@@ -1295,3 +1295,27 @@ Reviewer packet now validates allowed projection values and opaque alias forms, 
 - `node testing-system/e2e/compose-demo.mjs --async-store`: passed 4/4 controlled findings, an uncalibrated server-receipt score, Kafka audit, generated replay and Chromium observation/advisory display; owned containers were removed. A non-escalated standalone browser run was blocked by the sandbox and exited 1; the escalated Compose/Chromium run passed.
 - This is a toy model on generated inputs, not held-out model evaluation or a physical-device claim. v4 remains unapproved for training, v5 research-only and T5.3/T5.5 blocked. Real evidence lineage, approved campaign, independent evaluation and production persistence/security remain open.
 
+
+# 2026-12-16 — isolated replay worker (S3), contract/docs reconciliation (S0/S2/S4), and integrated verification (S5)
+
+- **S3 isolated replay worker:** Extended [foundation/replay_worker.py](foundation/replay_worker.py) with `fixtureId`, `workerVersion`, and `missingDataPolicy` (`absent-not-interpolated`), built `lir-replay-worker:local` from `foundation/Dockerfile.replay-worker`, and implemented [incident-service/src/replay-worker-launcher.mjs](incident-service/src/replay-worker-launcher.mjs) (`--network none`, `--read-only`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--pids-limit 32`, `--memory 128m`, `--cpus 0.5`, `--user 10001:10001`, `--pull=never`, 5 s deadline, 64 KiB output cap, and invocation-label + immutable-ID container cleanup). Connected `/v1/incidents/:id/synthetic-replay` in [incident-service/src/synthetic-replay.mjs](incident-service/src/synthetic-replay.mjs) and [incident-service/src/server.mjs](incident-service/src/server.mjs) to the isolated worker, returning `503 replay-worker-unavailable` on worker failure/timeout/malformed output, and updated [incident-web/src/investigator-view.mjs](incident-web/src/investigator-view.mjs) to display source fixture ID, `WGS84 (degrees)`, `UTC unknown`, worker availability, and synchronized chart/table output.
+- **S0/S1/S2/S4 updates:** Reconciled [DEMO_FRONTEND_CONTRACT_V1.md](DEMO_FRONTEND_CONTRACT_V1.md) (worker-backed replay & consistent 401/403/404/409/429/503 error semantics), [testing-system/src/demo-run-manifest.mjs](testing-system/src/demo-run-manifest.mjs) (`replaySource`, `replayWorkerImage`, `replayWorkerVersion`, `replayWorker` SHA-256), [infrastructure/postgres/README.md](infrastructure/postgres/README.md) (polling relay vs Debezium, digest-only quarantine retention/operator workflow, snapshot migration/rollback, and in-process OpenTelemetry scope), [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md), [.github/workflows/ci.yml](.github/workflows/ci.yml) (builds `lir-replay-worker:local` before E2E), and [testing-system/e2e/defect-investigator-demo.mjs](testing-system/e2e/defect-investigator-demo.mjs) (updated replay table caption). Added [incident-service/tests/s1-advisory-api.test.mjs](incident-service/tests/s1-advisory-api.test.mjs) for S1 HTTP API tamper/scope/outage checks.
+- **Verified results (no skips, no failures):**
+  - `python -m unittest discover -s foundation/tests -p "test_*.py"`: **8/8** passed.
+  - `python -m unittest discover -s ml-engine/tests -p "test_*.py"`: **10/10** passed.
+  - `npm --prefix shared-contracts test`: **21/21** passed.
+  - `npm --prefix incident-web test`: **25/25** passed.
+  - `npm --prefix generator test`: **54/54** passed.
+  - `npm --prefix testing-system test`: **142/142** passed (includes Chromium E2E against `lir-replay-worker:local`).
+  - `node --test --test-concurrency=1 infrastructure/tests/postgres-domain-store.test.mjs infrastructure/tests/incident-postgres-async.test.mjs`: **2/2** passed.
+  - `node --test infrastructure/tests/kafka-recovery.test.mjs`: **1/1** passed.
+  - `node --test infrastructure/tests/compose-demo-lifecycle.test.mjs`: **1/1** passed (Compose Postgres + Kafka + ML + Docker replay worker + Chromium + cleanup).
+- **Remaining open/human gates:** `v4` remains unapproved for training; `v5` remains non-blind, unreviewed research; `T5.3`/`T5.5` blind evaluation remains **BLOCKED** pending independent review; real `.ulg` flight ingestion remains disabled until a rights- and privacy-cleared file is selected; closed-incident review policy and map tolerances remain open; owner-voiced video recording remains to be recorded by the presenter.
+
+### Presentation verification
+
+- Combined isolated rehearsal: `node testing-system/e2e/compose-demo.mjs --async-store --with-drones` passed 4/4 controlled cases, Chromium investigator checks, audit stream and replay; owned Compose resources were removed.
+- Package suites passed: shared-contracts 21/21, incident-service 49/49, incident-web 25/25, testing-system 142/142, generator 54/54.
+- Python suites passed: foundation 8/8 and ml-engine 10/10 (run the latter from `ml-engine/`).
+- Infrastructure integration suite passed 6/6, including PostgreSQL, Kafka recovery and Compose lifecycle.
+- Rendered and visually inspected `DesignDoc_Submission.pdf`: two letter-size pages. Owner-voiced recording remains a human action. No v4/v5 training or blind evaluation was performed.

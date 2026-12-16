@@ -25,7 +25,7 @@ try {
   const up = spawnSync('docker', [...args, 'up', '-d', '--wait', '--wait-timeout', '180'], { env, stdio: 'inherit', timeout: 200000, windowsHide: true });
   if (up.error || up.status !== 0) throw new Error('compose-start-failed');
   const childEnv = { ...env, LIR_COMPOSE_DEMO: '1', LIR_COMPOSE_STORE_MODE: process.argv.includes('--async-store') ? 'postgres-async' : 'postgres', INCIDENT_PG_URL: `postgres://postgres:isolated-demo-only@127.0.0.1:${pgPort}/lir_test_compose`, INCIDENT_KAFKA_BROKER: `127.0.0.1:${kafkaPort}` };
-  const child = spawn(process.execPath, [demoFile, ...(process.argv.includes('--serve') ? ['--serve'] : [])], { env: childEnv, stdio: ['inherit', 'inherit', 'inherit', 'ipc'], windowsHide: true });
+  const child = spawn(process.execPath, [demoFile, ...(process.argv.includes('--serve') ? ['--serve'] : []), ...(process.argv.includes('--with-drones') ? ['--with-drones'] : [])], { env: childEnv, stdio: ['inherit', 'inherit', 'inherit', 'ipc'], windowsHide: true });
   let stopTimer;
   const forward = () => {
     if (!child.connected || stopTimer) return;

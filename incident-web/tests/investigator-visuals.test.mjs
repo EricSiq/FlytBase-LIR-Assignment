@@ -63,12 +63,16 @@ test('audit pipeline and synthetic replay chart render authorized points without
     },
     syntheticReplay: {
       status: 'ready',
-      data: { sourceType: 'synthetic', clockDomain: 'relative-replay', sourceUtcMs: null, clockUncertaintyMs: null, positionMs: 3000, playing: false, speed: 1, points: [{ offsetMs: 0, lat: 12.9716, lon: 77.5946, evidenceRef: 'ev-1' }, { offsetMs: 3000, lat: 12.9718, lon: 77.5948, evidenceRef: 'ev-2' }] },
+      data: { sourceType: 'synthetic', fixtureId: 'synthetic-demo-track-1', clockDomain: 'relative-replay', sourceUtcMs: null, clockUncertaintyMs: null, coordinateSystem: 'WGS84', coordinateUnits: 'degrees', workerStatus: 'ready', positionMs: 3000, playing: false, speed: 1, points: [{ offsetMs: 0, lat: 12.9716, lon: 77.5946, evidenceRef: 'ev-1' }, { offsetMs: 3000, lat: 12.9718, lon: 77.5948, evidenceRef: 'ev-2' }] },
     },
   });
 
   assert.ok(html.includes('Persisted (outbox)</span><strong>Unavailable</strong>'));
   assert.ok(html.includes('does not guarantee delivery'));
+  assert.ok(html.includes('Synthetic fixture (synthetic-demo-track-1)'));
+  assert.ok(html.includes('WGS84 (degrees)'));
+  assert.ok(html.includes('worker ready'));
+  assert.ok(html.includes('fixture IDs are not stored evidence artifacts'));
   assert.ok(html.includes('Relative-time synthetic replay scatter plot without interpolation'));
   assert.ok(html.includes('gaps are not interpolated'));
   assert.ok(!html.includes('<polyline'));
@@ -81,6 +85,8 @@ test('replay never fabricates an evidence reference or renders invalid coordinat
   assert.ok(!renderInvestigatorHtml(base).includes('synthetic-sample'));
   base.syntheticReplay.data.points = [{ offsetMs: 0, lat: 91, lon: 2, evidenceRef: 'bad' }, { offsetMs: 1, lat: 1, lon: 2, evidenceRef: '../bad' }];
   assert.ok(!renderInvestigatorHtml(base).includes('Relative-time synthetic replay scatter plot'));
+  const unavailableWorker = { ...createInitialInvestigatorState(), incidentId: 'inc-1', status: 'ready', findings: [], syntheticReplay: { status: 'ready', data: { sourceType: 'synthetic', clockDomain: 'relative-replay', sourceUtcMs: null, clockUncertaintyMs: null, workerStatus: 'unavailable', points: [] } } };
+  assert.ok(renderInvestigatorHtml(unavailableWorker).includes('Synthetic replay worker unavailable'));
 });
 
 test('evaluation section displays server blocked status without fabricated metrics or mojibake', () => {
@@ -89,8 +95,9 @@ test('evaluation section displays server blocked status without fabricated metri
   assert.ok(!html.includes('\uFFFD'));
   assert.ok(!html.includes('evaluation-table'));
 
-  const errHtml = renderInvestigatorHtml({ ...createInitialInvestigatorState(), incidentId: 'inc-1', status: 'ready', findings: [], evaluationReport: { status: 'error' } });
+  const errHtml = renderInvestigatorHtml({ ...createInitialInvestigatorState(), incidentId: 'inc-1', status: 'ready', findings: [], evaluationReport: { status: 'error' }, syntheticReplay: { status: 'error', error: 'replay-worker-unavailable' } });
   assert.ok(errHtml.includes('Evaluation status unavailable.'));
+  assert.ok(errHtml.includes('Synthetic replay worker unavailable (replay-worker-unavailable).'));
 
   const baselinesHtml = renderInvestigatorHtml({
     ...createInitialInvestigatorState(),

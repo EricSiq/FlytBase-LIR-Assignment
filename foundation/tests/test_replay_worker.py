@@ -15,15 +15,21 @@ def run_worker(raw):
 
 class ReplayWorkerTests(unittest.TestCase):
     def test_generated_samples_are_bounded_and_use_relative_clock(self):
-        request = {'schemaVersion': 1, 'sourceType': 'synthetic', 'elapsedMs': 500,
+        request = {'schemaVersion': 1, 'sourceType': 'synthetic', 'fixtureId': 'synthetic-demo-track-1',
+                   'elapsedMs': 500,
                    'samples': [{'offsetMs': 0, 'lat': 12, 'lon': 77},
                                {'offsetMs': 1000, 'lat': 13, 'lon': 78}]}
         result = run_worker(json.dumps(request).encode())
         self.assertTrue(result['ok'])
         replay = result['replay']
+        self.assertEqual(replay['fixtureId'], 'synthetic-demo-track-1')
+        self.assertEqual(replay['workerVersion'], 'replay-worker-v1')
         self.assertEqual(replay['clockDomain'], 'relative-replay')
         self.assertIsNone(replay['sourceUtcMs'])
+        self.assertEqual(replay['coordinateSystem'], 'WGS84')
         self.assertEqual(replay['coordinateUnits'], 'degrees')
+        self.assertEqual(replay['evidenceRefKind'], 'synthetic-fixture-identifier')
+        self.assertEqual(replay['missingDataPolicy'], 'absent-not-interpolated')
         self.assertEqual([p['evidenceRef'] for p in replay['points']], ['synthetic-replay-sample-1'])
         self.assertEqual(run_worker(json.dumps(request).encode()), result)
 
@@ -37,6 +43,9 @@ class ReplayWorkerTests(unittest.TestCase):
         self.assertEqual(run_worker(b'{"sourceType":"synthetic","sourceType":"recorded"}')['error'], 'duplicate-key')
         self.assertEqual(run_worker(b' ' * 65537)['error'], 'request-too-large')
         base.pop('path')
+        base['fixtureId'] = '../escape'
+        self.assertEqual(run_worker(json.dumps(base).encode())['error'], 'invalid-fixture-id')
+        base.pop('fixtureId')
         base['samples'][0]['lat'] = 91
         self.assertEqual(run_worker(json.dumps(base).encode())['error'], 'invalid-coordinate')
 
