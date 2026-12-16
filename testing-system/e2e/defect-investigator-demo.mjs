@@ -25,6 +25,10 @@ const cases = [
 
 // Streaming is explicitly enabled only by the isolated Compose launcher.
 const targetEnv = { INCIDENT_TOY_ML_ENABLED: '1', INCIDENT_SYNTHETIC_REPLAY: '1' };
+if (process.argv.includes('--with-drones')) {
+  targetEnv.INCIDENT_ENABLE_SYNTHETIC_DRONES = 'true';
+  targetEnv.INCIDENT_ENABLE_SYNTHETIC_VIDEO = 'true';
+}
 if (process.env.LIR_COMPOSE_DEMO === '1') {
   if (!['postgres', 'postgres-async'].includes(process.env.LIR_COMPOSE_STORE_MODE ?? 'postgres')) throw new Error('invalid-compose-store-mode');
   Object.assign(targetEnv, { INCIDENT_STORE_MODE: process.env.LIR_COMPOSE_STORE_MODE ?? 'postgres', INCIDENT_PG_ALLOW_ISOLATED: '1',
@@ -186,7 +190,7 @@ try {
       await audit.getByRole('table', { name: 'Recent consumed audit events (latest 20)' }).waitFor();
       const panel = page.locator('section[aria-labelledby="synthetic-replay-heading"]');
       await panel.getByRole('button', { name: 'Refresh' }).click();
-      await panel.getByRole('table', { name: 'Current generated sample (not a flight log)' }).waitFor();
+      await panel.getByRole('table', { name: 'Generated samples reached so far (not a flight log)' }).waitFor();
       console.log('Compose investigator UI: comparison, artifact, abstention, toy explanation, server receipt advisory, mobile panel, audit counts and synthetic replay verified in Chromium.');
     } finally { await browser.close(); }
   }
@@ -194,11 +198,13 @@ try {
   if (!success) {
     process.exitCode = 1;
   } else if (serveMode) {
+    console.log('\n--- Demo Cheat Sheet (keep token private) ---');
     console.log(`Investigator UI URL: ${baseUrl}`);
     console.log(`Incident ID: ${created.incidentId}`);
     console.log(`Synthetic observation participant: ${observer.participantId}`);
     console.log(`Synthetic observation evidence ID: ${observerWindow.evidenceId}`);
     console.log(`Owner token (keep private; synthetic demo only): ${created.ownerToken}`);
+    console.log('--- End Demo Cheat Sheet ---\n');
     console.log(`Temporary data dir (cleaned on exit): ${root}`);
     console.log('Press Ctrl+C to stop the isolated demo service and clean temporary data.');
     await stopRequested;

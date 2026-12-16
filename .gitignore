@@ -1,5 +1,6 @@
 # Confidential / local assignment PDFs
 *.pdf
+!/DesignDoc_Submission.pdf
 *.docx
 ~$*.docx
 /DesignDoc_Submission.html

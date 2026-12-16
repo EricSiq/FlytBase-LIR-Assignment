@@ -1,6 +1,6 @@
 # FlytBase LIR Assignment — Submission Draft (`2026-12-15`)
 
-> **Verification notice (15 December 2026):** Latest audit: contracts 7/7; service 27 passed with one junction check skipped; web 16/16; testing system 75 passed with 13 browser checks skipped in the sandbox, followed by 21/21 focused host Chromium checks. Generator 50/50 is from the preceding audit. The submission still needs human review. OS-enforced blind evaluation remains **BLOCKED**. Drone data and video are synthetic; the prerecorded video sample is not an upstream live camera. Map accuracy, approved tolerances, identity assurance, post-closure reviewer policy, broad accessibility and load coverage remain open.
+> **Presentation status:** The current integrated demo uses an opt-in asynchronous PostgreSQL store, Kafka outbox and consumer, a local toy ML advisory, and a Docker-backed synthetic replay worker. v4 is unapproved for training, v5 is research-only, and T5.3/T5.5 remain blocked. Real .ulg ingestion is disabled. Verify current test counts with the commands in DEMO_RUNBOOK.md before submission.
 
 ---
 
@@ -52,39 +52,12 @@ All commands run from `c:\Users\erics\Downloads\FlytBase` (PowerShell 5.1, Node 
 
 ## Part 3: Video Script & Shot List (<= 10 Minutes, Owner's Voice, Demonstrated Behavior Only)
 
-| Time | Shot / Screen | Talking Points (Owner's Voice) |
+| Time | Shot / Screen | Talking points |
 | --- | --- | --- |
-| 0:00–1:30 | Repo tree (`shared-contracts/`, `incident-service/`, `incident-web/`, `testing-system/`) | Explain isolating new packages from `flytbase-ahc-swe-qa-hackathon/` and building a contract-driven vertical slice first. |
-| 1:30–3:15 | `shared-contracts/src/validate.mjs` & `incident-service/src/incidents.mjs` | Walk through Bearer scoping, `sinceSeq` catch-up, closure revocation, 5 freshness states, `MAP_CONTRACT_V1` (`WGS84`), and audience-isolated messaging. |
-| 3:15–5:00 | Terminal running all 4 `npm test` suites | Show deterministic 4-verdict harness (`6/6`, `27/27`, `16/16`, `88/88`), 7-tool scoped controller, and Node `--permission` adversarial checks. |
-| 5:00–7:00 | **Live Bug Demo (~2 min):** `defect-demo.mjs` + retained finding and evidence files | Show healthy (`PASS`) vs `suppress-marker-for-part-3` (`FAIL`) and `older-position-overwrites-newer` (`FAIL`), with the corresponding browser evidence. |
-| 7:00–8:30 | `ExecutionLog.md` & `requirements.md` | Present honest GPT-OSS `openai/gpt-oss-120b` read-only tool behavior (`usedDeterministicCheckCount: 0`, `PASS`/`FAIL` on marker/stale), Gemini `15014 ms` timeout, `BLOCKED` `T5.3` (Docker off), and `BLOCKED`/`INCOMPLETE` live upstream video, strong identity, and unapproved tolerances. |
-| 8:30–9:30 | `Tasks.md` roadmap | Outline next two weeks: an adversarially tested OS-enforced investigator boundary, upstream media/video checks, tolerance sign-off, and `T6.3` soak/accessibility. |
-
----
-
-## Part 4: Remaining Human Decisions & Recording Work
-1. **Independent review:** Review the current suite results and rerun them in the target submission environment.
-2. **Policy & threshold sign-off:** Decide `FR-1.5` vs `FR-5.2` (post-closure reviewer access) and approve/revise provisional `5000/15000 ms` freshness and `0.0005 deg` map tolerances.
-3. **Container sandbox (optional before recording):** An OS boundary must be implemented and adversarially tested around the actual investigator; starting Docker alone is insufficient.
-4. **Submission deliverables:** Review rendered [`DesignDoc_Submission.pdf`](DesignDoc_Submission.pdf) (the older DesignDoc_2Page.pdf is superseded) and record the `<= 10`-minute video in your own voice.
-
-## Latest broker and evaluation update
-
-The actual model-directed loop runs in a Node permission-restricted child; the parent brokers scoped tool and provider calls. Same-user execution and side channels do not establish OS-enforced blindness. The parent randomly assigns the supplied healthy and defect cases to aliases and retains expected outcomes until after findings are locked; this does not resolve the blind gate. A prior authorized synthetic GPT-OSS position pair through the broker produced deterministic PASS/FAIL and model PASS/INCONCLUSIVE (7 model calls, 5 read-only tool calls, no deterministic tool); it is not an accuracy estimate. An earlier fixture run before the broker returned model PASS/FAIL.
-
-## Clean-copy verification
-
-On 15 December 2026, a temporary source copy made from committed files plus in-progress changes installed both generator lockfiles on Windows/Node v25.9.0. The shared-contracts, incident-service, incident-web, testing-system, and generator suites passed 6/6, 23/23, 14/14, 84/84, and 50/50 respectively, with Chromium and zero skips. This was not a full clone and excluded the protected folder and secrets. The committed GitHub Actions run on Node 24 failed; the updated Node 25 workflow and FFmpeg preflight remain unverified remotely. See DEMO_RUNBOOK.md for current presentation steps.
-
-## Follow-up Linux and host checks
-
-Ubuntu WSL with SHA-256-verified Node 25.9.0 passed nine focused permission, broker and model-demo tests and six simulator/service and mocked video-generation tests. It did not have system Chromium or FFmpeg, so those Linux integrations remain unverified. The latest Windows affected-package reruns passed incident-service 25/25 and testing-system 86/86 with Chromium and no skips. The revised GitHub workflow has not run remotely.
-
-Ubuntu WSL follow-up: a temporary FFmpeg 6.0 static build successfully ran the libx264 preflight and generated both synthetic samples. This was not the Ubuntu Actions FFmpeg package and did not exercise Chromium.
-
-Latest audit verification: shared-contracts 6/6, incident-service 27/27, incident-web 16/16, testing-system 88/88 and generator 50/50 on Windows (187/187 total, 0 failed, 0 skipped). The controlled-defect runner produced the expected four verdicts, and the historical offline model report verified its hashes. The revised workflow has not yet run on GitHub.
-
-## Backend and oracle audit correction
-
-Participant and marker freshness now considers source and receipt timestamps; missing or inconsistent timing is not live. The backend maps unknown participant freshness to unavailable with an uncertainty reason to retain its five-state contract. Findings include full deterministic rule and reason artifacts. Stale-reconnect comparisons without an explicit clock uncertainty bound are INCONCLUSIVE; earlier conclusive claims were superseded. A measured frame-observation window is required for video progress or freeze findings. These rules and thresholds remain provisional.
+| 0:00–1:00 | Problem and architecture | Explain the incident workflow and isolated synthetic scope. |
+| 1:00–2:00 | Clean start | Run the isolated Compose launcher with --async-store --serve. Explain the printed credentials privately. |
+| 2:00–4:00 | Participant and investigator | Show two participants, marker and position defects, evidence comparison, and non-destructive review. |
+| 4:00–5:30 | Advisory | Show the deterministic verdict, honest abstention, toy contribution chart and server receipt advisory. |
+| 5:30–7:00 | Audit and replay | Inspect outbox counts and play generated WGS84 replay with relative time. |
+| 7:00–8:30 | Evaluation and limits | Show blocked evaluation, v4 unapproved, v5 research-only, blind review blocked and real logs disabled. |
+| 8:30–9:30 | Architecture and close | Explain transaction boundaries, at-least-once delivery and remaining policy decisions. |

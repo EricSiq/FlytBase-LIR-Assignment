@@ -10,7 +10,7 @@ test('synthetic replay uses only local monotonic elapsed time and supports contr
   replay.control('speed', 2);
   replay.control('play');
   time = 1500;
-  assert.equal(replay.snapshot().sample.offsetMs, 3000);
+  assert.equal(replay.snapshot().sample.offsetMs, 2000);
   assert.deepEqual(replay.snapshot().points.map((x) => x.evidenceRef), ['synthetic-replay-sample-1', 'synthetic-replay-sample-2']);
   replay.control('pause'); time = 2500;
   assert.equal(replay.snapshot().positionMs, 3000);
