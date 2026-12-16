@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flytbase.local/schemas/chart-spec.v1.schema.json",
+  "title": "Evidence-bound relative-time chart, v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "metric", "unit", "timeBasis", "points"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "metric": { "enum": ["positionAgeMs", "sequenceGapCount"] },
+    "unit": { "enum": ["ms", "count"] },
+    "timeBasis": { "const": "source-relative-ms" },
+    "points": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/point" } }
+  },
+  "$defs": {
+    "point": {
+      "type": "object", "additionalProperties": false,
+      "required": ["offsetMs", "value", "evidenceRef"],
+      "properties": {
+        "offsetMs": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "value": { "type": ["number", "null"], "minimum": 0, "maximum": 9007199254740991 },
+        "evidenceRef": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9._-]+$(?![\\s\\S])", "not": { "anyOf": [{ "const": "." }, { "pattern": "\\.\\." }] } }
+      }
+    }
+  },
+  "allOf": [
+    { "if": { "properties": { "metric": { "const": "positionAgeMs" } }, "required": ["metric"] }, "then": { "properties": { "unit": { "const": "ms" } } } },
+    { "if": { "properties": { "metric": { "const": "sequenceGapCount" } }, "required": ["metric"] }, "then": { "properties": { "unit": { "const": "count" }, "points": { "items": { "properties": { "value": { "type": ["integer", "null"] } } } } } } }
+  ]
+}

@@ -72,9 +72,16 @@ class ToyModel:
     bounds: tuple
 
 
-def train_toy_model():
-    """Fit standardization and logistic regression on the fixed synthetic training set only."""
-    rows = [row for row, _ in TOY_TRAIN]
+def fit_logistic(training):
+    """Fit preprocessing and logistic parameters using only the supplied training rows."""
+    if not isinstance(training, (list, tuple)) or len(training) < 2:
+        raise ValueError('invalid-training-set')
+    for item in training:
+        if not isinstance(item, (list, tuple)) or len(item) != 2 or not isinstance(item[0], (list, tuple)) or len(item[0]) != len(FEATURES) or any(type(x) not in (int, float) or not isfinite(x) or x < 0 for x in item[0]) or type(item[1]) is not int or item[1] not in (0, 1):
+            raise ValueError('invalid-training-row')
+    if {label for _, label in training} != {0, 1}:
+        raise ValueError('training-requires-both-classes')
+    rows = [row for row, _ in training]
     means = tuple(sum(row[i] for row in rows) / len(rows) for i in range(len(FEATURES)))
     scales = tuple((sum((row[i] - means[i]) ** 2 for row in rows) / len(rows)) ** .5 or 1.0 for i in range(len(FEATURES)))
     normalized = [tuple((v - means[i]) / scales[i] for i, v in enumerate(row)) for row in rows]
@@ -82,12 +89,17 @@ def train_toy_model():
     intercept = 0.0
     for _ in range(600):
         errors = [_sigmoid(intercept + sum(w * x for w, x in zip(weights, row))) - label
-                  for row, (_, label) in zip(normalized, TOY_TRAIN)]
+                  for row, (_, label) in zip(normalized, training)]
         intercept -= .1 * sum(errors) / len(errors)
         for i in range(len(weights)):
             weights[i] -= .1 * (sum(err * row[i] for err, row in zip(errors, normalized)) / len(errors) + .01 * weights[i])
     bounds = tuple((min(row[i] for row in rows), max(row[i] for row in rows)) for i in range(len(FEATURES)))
     return ToyModel(means, scales, tuple(weights), intercept, bounds)
+
+
+def train_toy_model():
+    """Fit only the fixed hand-created demonstration set."""
+    return fit_logistic(TOY_TRAIN)
 
 
 def score_window(model, features, *, include_contributions=True):

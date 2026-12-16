@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -588,7 +589,7 @@ export async function runTwoBrowserOlderPositionReconnectCase({
   _deps = {},
 } = {}) {
   mkdirSync(outDir, { recursive: true });
-  const runId = 'run-two-browser-position-1';
+  const runId = `position-${randomBytes(8).toString('hex')}`;
   const checkDeps = _deps.checkPlaywrightAvailability ?? checkPlaywrightAvailability;
   const verifyTarget = _deps.verifyIsolatedTarget ?? verifyIsolatedTarget;
   const launchBrowser = _deps.launchChromiumSafely ?? launchChromiumSafely;
@@ -600,7 +601,7 @@ export async function runTwoBrowserOlderPositionReconnectCase({
       fileName: 'position-finding.json',
       findingId: 'f-position-blocked-1',
       requirementId: 'FR-2.2',
-      scenarioId: 'older-position-overwrites-newer',
+      scenarioId: 'two-participant-position-reconnect',
       runId,
       ruleId: 'slice-position-monotonic-v1',
       reason: pwCheck.reason,
@@ -615,7 +616,7 @@ export async function runTwoBrowserOlderPositionReconnectCase({
       fileName: 'position-finding.json',
       findingId: 'f-position-blocked-2',
       requirementId: 'FR-2.2',
-      scenarioId: 'older-position-overwrites-newer',
+      scenarioId: 'two-participant-position-reconnect',
       runId,
       ruleId: 'slice-position-monotonic-v1',
       reason: targetCheck.reason,
@@ -630,7 +631,7 @@ export async function runTwoBrowserOlderPositionReconnectCase({
       fileName: 'position-finding.json',
       findingId: 'f-position-blocked-3',
       requirementId: 'FR-2.2',
-      scenarioId: 'older-position-overwrites-newer',
+      scenarioId: 'two-participant-position-reconnect',
       runId,
       ruleId: 'slice-position-monotonic-v1',
       reason: launched.reason,
@@ -720,7 +721,7 @@ export async function runTwoBrowserOlderPositionReconnectCase({
     const finding = evaluateOlderPositionCase({
       findingId: 'f-position-1',
       requirementId: 'FR-2.2',
-      scenarioId: 'older-position-overwrites-newer',
+      scenarioId: 'two-participant-position-reconnect',
       runId,
       observedAtIso: new Date().toISOString(),
       evidenceRef: 'position-evidence-1',

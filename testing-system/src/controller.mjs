@@ -81,6 +81,7 @@ const TOOL_SPECS = Object.freeze({
   run_deterministic_check: ['runId', 'checkId'],
   save_evidence: ['runId', 'evidenceIds'],
   request_additional_observation: ['runId', 'participantId', 'observationType'],
+  rank_observation_windows: ['runId', 'evidenceId'],
 });
 
 export const SCOPED_TOOL_NAMES = Object.freeze(Object.keys(TOOL_SPECS));
@@ -107,7 +108,7 @@ export function validateToolCall(toolName, args) {
     return { ok: false, error: 'invalid-tool-args' };
   }
 
-  for (const idKey of ['scenarioId', 'runId', 'participantId', 'checkId']) {
+  for (const idKey of ['scenarioId', 'runId', 'participantId', 'checkId', 'evidenceId']) {
     if (Object.hasOwn(args, idKey) && (typeof args[idKey] !== 'string' || !ID_RE.test(args[idKey]))) {
       return { ok: false, error: `invalid-${idKey}` };
     }
@@ -172,6 +173,7 @@ export function createScopedController({
     if (args.participantId && !allowedParticipants.has(args.participantId)) return 'participant-scope-denied';
     if (args.checkId && !allowedChecks.has(args.checkId)) return 'check-scope-denied';
     if (args.evidenceIds && args.evidenceIds.some((id) => !allowedEvidence.has(id))) return 'evidence-scope-denied';
+    if (args.evidenceId && !allowedEvidence.has(args.evidenceId)) return 'evidence-scope-denied';
     if (toolName === 'read_redacted_window') {
       if (args.fromUtcMs >= args.toUtcMs) return 'window-backwards-or-empty';
       if (args.toUtcMs - args.fromUtcMs > maxWindowMs) return 'window-exceeds-cap';

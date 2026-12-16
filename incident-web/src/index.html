@@ -109,9 +109,21 @@
     .finding-comparison form label { flex: 1 1 220px; }
     .comparison-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; margin-top: 16px; }
     .comparison-columns section { min-width: 0; border-left: 3px solid #708ba1; padding-left: 12px; overflow-wrap: anywhere; }
+    .journey-stages { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 12px 0 16px; }
+    .journey-stages li { padding: 4px 10px; border: 1px solid #344454; border-radius: 999px; background: #101c29; font-size: .8rem; color: #dce7f6; }
+    .sub-panel { margin-top: 18px; padding: 16px; border: 1px solid #344454; border-radius: 8px; background: #101c29; min-width: 0; max-width: 100%; }
+    .advisory-panel { margin-top: 10px; padding: 10px 12px; border-left: 3px solid #92c9ff; background: #0f1b28; border-radius: 0 6px 6px 0; }
+    .chart-figure { margin: 12px 0; padding: 10px; background: #0b1220; border: 1px solid #273449; border-radius: 6px; overflow-x: auto; max-width: 100%; }
+    .chart-figure figcaption { font-size: .82rem; color: #bdcad6; margin-bottom: 8px; }
+    .chart-figure svg { display: block; width: 100%; max-width: 560px; height: auto; }
+    .audit-pipeline { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; list-style: none; padding: 0; margin: 12px 0; }
+    .audit-pipeline li { padding: 8px 10px; border: 1px solid #344454; border-radius: 6px; background: #0b1220; font-size: .85rem; }
+    .audit-pipeline strong { display: block; font-size: 1rem; color: #f4f8fb; }
+    .fixture-banner { padding: 10px 12px; border: 1px solid #c9984f; border-radius: 6px; background: #3b2b15; color: #fff4dd; font-size: .87rem; margin: 10px 0; }
   </style>
 </head>
 <body>
+  <nav class="lir-shell" style="padding-bottom: 0;" aria-label="Section shortcut"><a href="#investigator-heading">Jump to Investigator findings</a></nav>
   <div id="app"></div>
   <details id="synthetic-video-panel" class="lir-panel synthetic-video-panel" aria-labelledby="synthetic-video-heading" hidden>
     <summary id="synthetic-video-heading">Synthetic video sample (prerecorded)</summary>

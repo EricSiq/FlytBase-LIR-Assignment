@@ -1,6 +1,6 @@
 import { createSyntheticVideoPlayer } from './synthetic-video-player.mjs';
 import { mountInvestigatorView } from './investigator-view.mjs';
-import { acknowledgeMessage, confirmMessage, connectIncidentStream, fetchFindingEvidence, fetchIncidentFindings, fetchIncidentHistory, fetchIncidentState, joinIncident, postSharedMarker, sendMessage } from './client.mjs';
+import { acknowledgeMessage, confirmMessage, connectIncidentStream, fetchFindingEvidence, fetchIncidentFindings, fetchIncidentHistory, fetchIncidentState, fetchToyAdvisory, fetchEvidenceAdvisory, fetchAuditStreamStatus, fetchEvaluationStatus, createPositionReceiptWindow, fetchPositionReceiptAdvisory, joinIncident, postSharedMarker, requestSyntheticReplay, sendMessage, submitFindingReview } from './client.mjs';
 import { applyMarkerEvent, applyMessageEvent, applyMessageReceipt, applyMessageAcknowledgement, applySnapshot, applyHistoryPage, createInitialViewState, renderParticipantView } from './state.mjs';
 import { DEMO_PRESETS } from '../../generator/src/demo-presets.mjs';
 
@@ -9,6 +9,14 @@ const investigatorView = mountInvestigatorView({
   container: document.getElementById('investigator-view'),
   fetchFindings: fetchIncidentFindings,
   fetchEvidence: fetchFindingEvidence,
+  submitReview: submitFindingReview,
+  fetchToyAdvisory,
+  fetchEvidenceAdvisory,
+  requestSyntheticReplay,
+  fetchAuditStreamStatus,
+  fetchEvaluationStatus,
+  createPositionReceiptWindow,
+  fetchPositionReceiptAdvisory,
 });
 const samplePlayer = createSyntheticVideoPlayer({ panel: document.getElementById('synthetic-video-panel'), video: document.getElementById('synthetic-video'), status: document.getElementById('synthetic-video-status') });
 let view = createInitialViewState();

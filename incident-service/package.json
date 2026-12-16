@@ -3,6 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "postinstall": "node scripts/patch-kafkajs.mjs",
     "test": "node --test --test-concurrency=1 tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/sdk-trace": "3.1.2",
+    "kafkajs": "2.2.4",
+    "pg": "8.23.1"
   }
 }

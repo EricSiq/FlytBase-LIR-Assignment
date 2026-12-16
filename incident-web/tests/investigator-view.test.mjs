@@ -4,7 +4,8 @@ import { createInitialInvestigatorState, renderInvestigatorHtml } from '../src/i
 
 test('renderInvestigatorHtml renders idle, loading, empty, error, and 4-verdict semantic states without model scores', () => {
   const idleHtml = renderInvestigatorHtml(createInitialInvestigatorState());
-  assert.ok(idleHtml.includes('No model score, explanation, chart, or real-time operational claim'));
+  assert.ok(idleHtml.includes('observation scope or clock evidence is unverified'));
+  assert.ok(idleHtml.includes('No operational or real-time claim'));
   assert.ok(idleHtml.includes('type="password"'));
   assert.ok(idleHtml.includes('local SHA-256 byte integrity'));
 
@@ -25,7 +26,7 @@ test('renderInvestigatorHtml renders idle, loading, empty, error, and 4-verdict 
     error: null,
     findings: [
       {
-        finding: { findingId: 'f-1', requirementId: 'T4.1', ruleId: 'r-1', verdict: 'PASS', evidenceRefs: ['ev-1', 'ev-missing'], uncertainty: [] },
+        finding: { findingId: 'f-1', requirementId: 'T4.1', ruleId: 'r-1', verdict: 'PASS', evidenceRefs: ['ev-1', 'ev-missing'], uncertainty: [], scenarioId: 'marker-reconnect', runId: 'run-1', policyVersion: 'v1', observedAt: '2026-12-16T09:00:00Z', reproduction: 'Inspect <script> marker' },
         evidenceItems: [{ refId: 'ev-1', summary: 'Matched marker.' }],
         sourceKind: 'imported-test-artifact',
         importMetadata: { runId: 'run-1', manifestSha256: 'a'.repeat(64), verifiedArtifacts: [{ refId: 'ev-1', name: 'ev-1.json', sha256: 'b'.repeat(64), bytes: 12 }] },
@@ -51,6 +52,10 @@ test('renderInvestigatorHtml renders idle, loading, empty, error, and 4-verdict 
   assert.ok(readyHtml.includes('<code>ev-missing</code>'));
   assert.ok(readyHtml.includes('Evidence details unavailable from service for refs:'));
   assert.ok(readyHtml.includes('Missing clock bound'));
+  assert.ok(readyHtml.includes('Finding context and reproduction'));
+  assert.ok(readyHtml.includes('marker-reconnect'));
+  assert.ok(readyHtml.includes('Inspect &lt;script&gt; marker'));
+  assert.ok(readyHtml.includes('Not recorded'));
 
   const drillHtml = renderInvestigatorHtml({
     incidentId: 'inc-1',
@@ -102,4 +107,30 @@ test('renderInvestigatorHtml renders idle, loading, empty, error, and 4-verdict 
     },
   });
   assert.ok(errDrillHtml.includes('stored bytes do not match recorded SHA-256 digest'));
+
+  const reviewHtml = renderInvestigatorHtml({
+    incidentId: 'inc-1',
+    status: 'ready',
+    error: null,
+    findings: [
+      {
+        finding: { findingId: 'f-1', requirementId: 'T4.1', ruleId: 'r-1', verdict: 'FAIL', evidenceRefs: [], uncertainty: ['Unreviewed timing'] },
+        evidenceItems: [],
+        humanReviews: [{ reviewId: 'rev-1', disposition: 'needs-follow-up', reviewerLabel: 'Owner <A>', note: 'Check <b>trace</b>' }],
+      },
+    ],
+  });
+  assert.ok(reviewHtml.includes('Record human review'));
+  assert.ok(reviewHtml.includes('Owner &lt;A&gt;'));
+  assert.ok(reviewHtml.includes('Check &lt;b&gt;trace&lt;/b&gt;'));
+  assert.ok(reviewHtml.includes('not independent two-reviewer adjudication'));
+  const timelineHtml = renderInvestigatorHtml({
+    incidentId: 'inc-1', status: 'ready', findings: [{ finding: { findingId: 'f-1', evidenceRefs: ['ev-1'] }, sourceKind: 'imported-test-artifact', importMetadata: { verifiedArtifacts: [{ refId: 'ev-1' }] } }],
+    evidenceDetails: { 'f-1::ev-1': { expanded: true, status: 'ready', data: { parsed: { serviceEvents: { events: Array.from({ length: 51 }, (_, seq) => ({ seq, kind: '<script>', eventId: 'ev', sourceTimestampUtcMs: null })) } } } } },
+  });
+  assert.ok(timelineHtml.includes('first 50 of 51'));
+  assert.ok(timelineHtml.includes('&lt;script&gt;'));
+  assert.ok(!timelineHtml.includes('<script>'));
+  assert.ok(timelineHtml.includes('Additional events are available in the raw JSON'));
+  assert.ok(timelineHtml.includes('Not recorded'));
 });

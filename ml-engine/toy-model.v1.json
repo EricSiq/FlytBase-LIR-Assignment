@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "modelVersion": "toy-logistic-v1",
+  "trainingData": "hand-created-toy-examples",
+  "calibrationStatus": "uncalibrated",
+  "researchOnly": true,
+  "featureNames": [
+    "interArrivalP95Ms",
+    "observedSeqGapsCount",
+    "lastObservedAgeMs"
+  ],
+  "means": [
+    1991.6666666666667,
+    2.5833333333333335,
+    1991.6666666666667
+  ],
+  "scales": [
+    1956.8079165370887,
+    2.722080495176846,
+    1956.8079165370887
+  ],
+  "weights": [
+    1.5827385000289063,
+    1.7616112832319941,
+    1.5827385000289063
+  ],
+  "intercept": 1.4044850538218459,
+  "bounds": [
+    [
+      100.0,
+      6000.0
+    ],
+    [
+      0.0,
+      8.0
+    ],
+    [
+      100.0,
+      6000.0
+    ]
+  ]
+}

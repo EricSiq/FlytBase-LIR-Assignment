@@ -182,17 +182,65 @@ function computeParticipantFreshness(participant, nowUtcMs) {
 /**
  * Manages isolated incident lifecycle, durable ordered events, deduplication, and reconnect reconciliation.
  */
-export function createIncidentManager(store, { defectMode = null, nowMs = () => Date.now(), getDroneTelemetry = () => null } = {}) {
+export function createIncidentManager(store, { defectMode = null, nowMs = () => Date.now(), getDroneTelemetry = () => null, observePosition = () => {} } = {}) {
   const subscribers = new Map(); // incidentId -> Set<{ res, role, participantId }>
   let cachedState = null;
   const dedupIndex = new Map(); // incidentId -> Map<dedupKey, event>
   const joinRetryTokens = new Map(); // `${incidentId}:join:${clientEventId}` -> participantToken
+  let pendingEffects = null;
+  let persistedDraft = false;
+  let mutationQueue = Promise.resolve();
 
   class PersistenceFailure extends Error {}
   function persist(state) {
+    if (store.asyncTransactions) { persistedDraft = true; return; }
     try { store.saveAll(state); } catch { throw new PersistenceFailure('incident-persistence-failed'); }
   }
+  function rebuildIndex(state) {
+    dedupIndex.clear();
+    for (const inc of Object.values(state.incidents ?? {})) {
+      dedupIndex.set(inc.incidentId, new Map((inc.events ?? []).filter((event) => event.dedupKey).map((event) => [event.dedupKey, event])));
+    }
+  }
+  function restoreTokens(tokens) {
+    joinRetryTokens.clear();
+    for (const [key, value] of tokens) joinRetryTokens.set(key, value);
+  }
   function transactional(operation) {
+    if (store.asyncTransactions) return (...args) => {
+      const run = async () => {
+        const before = getState();
+        const beforeTokens = new Map(joinRetryTokens);
+        const draft = structuredClone(before);
+        const effects = [];
+        let result, nextTokens, mustPersist;
+        cachedState = draft;
+        rebuildIndex(draft);
+        pendingEffects = effects;
+        persistedDraft = false;
+        try {
+          result = operation(...args);
+          mustPersist = persistedDraft;
+          nextTokens = new Map(joinRetryTokens);
+        } finally {
+          pendingEffects = null;
+          cachedState = before;
+          rebuildIndex(before);
+          restoreTokens(beforeTokens);
+        }
+        if (!mustPersist) return result;
+        try { await store.saveTransition(before, draft); }
+        catch { return { status: 503, body: { error: 'incident-persistence-failed' } }; }
+        cachedState = draft;
+        rebuildIndex(draft);
+        restoreTokens(nextTokens);
+        for (const effect of effects) { try { effect(); } catch { /* committed writes cannot be rolled back for a disconnected subscriber */ } }
+        return result;
+      };
+      const result = mutationQueue.then(run);
+      mutationQueue = result.catch(() => {});
+      return result;
+    };
     return (...args) => {
       const before = structuredClone(getState());
       const retryTokensBefore = new Map(joinRetryTokens);
@@ -255,6 +303,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
   }
 
   function broadcast(incidentId, eventName, data, seq) {
+    if (pendingEffects) { pendingEffects.push(() => broadcast(incidentId, eventName, data, seq)); return; }
     const idLine = Number.isInteger(seq) ? `id: ${seq}\n` : '';
     const inc = getState().incidents[incidentId];
     for (const sub of getSubscribers(incidentId)) {
@@ -276,6 +325,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
   }
 
   function closeAllSubscribers(incidentId, reason) {
+    if (pendingEffects) { pendingEffects.push(() => closeAllSubscribers(incidentId, reason)); return; }
     const set = subscribers.get(incidentId);
     if (!set) return;
     const payload = `event: closed\ndata: ${JSON.stringify({ incidentId, reason })}\n\n`;
@@ -300,7 +350,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
       sourceTimestampUtcMs,
       receivedAtUtcMs,
       uncertainty: uncertainty ?? null,
-      payload,
+      payload: structuredClone(payload),
     };
     inc.events = inc.events ?? [];
     inc.events.push(entry);
@@ -597,6 +647,8 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
     });
     participant.lastPosition = { ...posRecord, seq: ev.seq };
     persist(auth.state);
+    if (pendingEffects) pendingEffects.push(() => observePosition(incidentId, auth.session.participantId));
+    else observePosition(incidentId, auth.session.participantId);
     broadcast(incidentId, 'participant_position', ev, ev.seq);
 
     return { status: 201, body: { ...ev, deduplicated: false } };
@@ -867,6 +919,56 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
     };
   }
 
+  function reviewFinding(incidentId, bearerToken, findingId, body) {
+    const auth = authenticate(incidentId, bearerToken);
+    if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
+    if (auth.session.role !== 'owner') return { status: 403, body: { error: 'owner-role-required' } };
+    if (auth.incident.status !== 'active') return { status: 403, body: { error: 'incident-closed' } };
+    if (typeof findingId !== 'string' || !ID_RE.test(findingId)) {
+      return { status: 400, body: { error: 'invalid-finding-id' } };
+    }
+    const record = (auth.incident.findings ?? []).find((entry) => entry?.finding?.findingId === findingId);
+    if (!record) return { status: 404, body: { error: 'finding-not-found' } };
+
+    const disposition = body?.disposition;
+    if (disposition !== 'confirmed' && disposition !== 'disputed' && disposition !== 'needs-follow-up') {
+      return { status: 400, body: { error: 'invalid-review-disposition' } };
+    }
+    const note = typeof body?.note === 'string' ? body.note.trim() : '';
+    if (!note || note.length > 500) {
+      return { status: 400, body: { error: 'invalid-review-note' } };
+    }
+    const reviewerLabel = typeof body?.reviewerLabel === 'string' && body.reviewerLabel.trim()
+      ? body.reviewerLabel.trim().slice(0, 80)
+      : 'Owner';
+    const clientReviewId = body?.clientReviewId ?? null;
+    if (clientReviewId !== null && (typeof clientReviewId !== 'string' || !ID_RE.test(clientReviewId))) {
+      return { status: 400, body: { error: 'invalid-client-review-id' } };
+    }
+
+    record.humanReviews ??= [];
+    const previous = clientReviewId && record.humanReviews.find((item) => item.clientReviewId === clientReviewId);
+    if (previous) {
+      if (previous.disposition !== disposition || previous.note !== note || previous.reviewerLabel !== reviewerLabel) {
+        return { status: 409, body: { error: 'review-id-conflict' } };
+      }
+      const { importedEvidenceBlobs: _omitted, ...publicRecord } = record;
+      return { status: 200, body: { incidentId, review: previous, ...publicRecord, duplicate: true } };
+    }
+    const review = {
+      reviewId: `rev-${randomBytes(6).toString('hex')}`,
+      ...(clientReviewId ? { clientReviewId } : {}),
+      disposition,
+      note,
+      reviewerLabel,
+      reviewedAtUtcMs: nowMs(),
+    };
+    record.humanReviews.push(review);
+    persist(auth.state);
+    const { importedEvidenceBlobs: _omitted, ...publicRecord } = record;
+    return { status: 201, body: { incidentId, review, ...publicRecord } };
+  }
+
   function closeIncident(incidentId, bearerToken) {
     const auth = authenticate(incidentId, bearerToken);
     if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
@@ -965,6 +1067,8 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
   }
 
   return {
+    initialize(state) { if (cachedState) throw new Error('incident-manager-already-initialized'); cachedState = state; rebuildIndex(state); },
+    async drain() { await mutationQueue; },
     createIncident: transactional(createIncident),
     joinIncident: transactional(joinIncident),
     getIncident,
@@ -976,6 +1080,7 @@ export function createIncidentManager(store, { defectMode = null, nowMs = () => 
     addFinding: transactional(addFinding),
     getFindings,
     getFindingEvidence,
+    reviewFinding: transactional(reviewFinding),
     publishDroneTelemetry,
     closeIncident: transactional(closeIncident),
     openStream,

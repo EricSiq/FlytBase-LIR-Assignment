@@ -1,5 +1,8 @@
 import math
 import unittest
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ml_engine.engine import extract_features, rank_windows, score_window, train_toy_model
 
 SCOPE = {"runId": "run", "participantId": "person", "deviceId": "drone", "topic": "marker"}

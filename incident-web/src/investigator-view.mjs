@@ -23,6 +23,7 @@ const ERROR_MESSAGES = {
   'evidence-artifact-not-found': 'Evidence artifact was not found for this finding.',
   'evidence-digest-mismatch': 'Evidence integrity check failed: stored bytes do not match recorded SHA-256 digest.',
   'finding-not-found': 'Finding was not found in this incident.',
+  'review-id-conflict': 'This review request ID was already used for different content. Reload findings before continuing.',
 };
 
 export function createInitialInvestigatorState() {
@@ -32,7 +33,79 @@ export function createInitialInvestigatorState() {
     error: null,
     findings: [],
     evidenceDetails: {},
+    evaluationReport: null,
   };
+}
+
+function formatOptionalNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? String(value) : 'Missing';
+}
+
+function renderContributionChartAndTable(advisory, { caption, evidenceRefLabel }) {
+  if (!advisory || typeof advisory !== 'object') return '';
+  const modelVersion = escapeHtml(advisory.modelVersion ?? 'unknown');
+  const provenance = escapeHtml(advisory.evidenceProvenance ?? 'unverified');
+  const header = `<p><strong>Model ${modelVersion}</strong> · Evidence ref: <code>${escapeHtml(evidenceRefLabel)}</code> · Provenance: <code>${provenance}</code> · <strong>Uncalibrated score; contributions use raw log-odds, not operational confidence.</strong></p>`;
+  if (advisory.abstained) {
+    return `<div class="advisory-panel" role="status">${header}<p><span class="badge badge-delayed">Abstained</span> abstained (<code>${escapeHtml(advisory.abstentionReason ?? 'unspecified')}</code>). Deterministic verdict unchanged.</p></div>`;
+  }
+  const rows = Array.isArray(advisory.featureContributions) ? advisory.featureContributions : [];
+  const validContribs = rows.map((r) => r?.contribution).filter((c) => typeof c === 'number' && Number.isFinite(c));
+  const maxAbs = Math.max(0.01, ...validContribs.map((c) => Math.abs(c)));
+  const rowHeight = 28;
+  const svgHeight = Math.max(48, 24 + rows.length * rowHeight);
+  const zeroX = 290;
+  const maxBarWidth = 100;
+  const barsSvg = rows.length > 0 ? `<figure class="chart-figure"><figcaption>Signed raw log-odds contributions (baseline ${escapeHtml(formatOptionalNumber(advisory.baselineScore))}; uncalibrated)</figcaption><svg viewBox="0 0 540 ${svgHeight}" role="img" aria-label="Signed raw log-odds feature contribution bar chart for ${modelVersion}"><line x1="${zeroX}" y1="8" x2="${zeroX}" y2="${svgHeight - 8}" stroke="#6b7f96" stroke-width="1" /><text x="${zeroX}" y="${svgHeight - 2}" text-anchor="middle" fill="#bdcad6" font-size="10">0 (baseline)</text>${rows.map((item, idx) => {
+    const y = 12 + idx * rowHeight;
+    const contrib = item?.contribution;
+    const validContrib = typeof contrib === 'number' && Number.isFinite(contrib);
+    const barW = validContrib ? Math.max(2, Math.round((Math.abs(contrib) / maxAbs) * maxBarWidth)) : 0;
+    const barX = validContrib ? (contrib < 0 ? zeroX - barW : zeroX) : zeroX;
+    const fill = validContrib ? (contrib < 0 ? '#e07a5f' : '#52b788') : '#40516b';
+    const labelText = escapeHtml(item?.feature ?? 'unknown');
+    const valText = validContrib ? `${contrib >= 0 ? '+' : ''}${contrib.toFixed(4).replace(/\.?0+$/, '') || '0'}` : 'Missing';
+    return `<text x="6" y="${y + 13}" fill="#dce7f6" font-size="11">${labelText}</text>${validContrib ? `<rect x="${barX}" y="${y + 2}" width="${barW}" height="14" rx="2" fill="${fill}" />` : ''}<text x="${validContrib && contrib < 0 ? barX - 6 : barX + barW + 6}" y="${y + 13}" text-anchor="${validContrib && contrib < 0 ? 'end' : 'start'}" fill="#edf2fa" font-size="11">${escapeHtml(valText)}</text>`;
+  }).join('')}</svg></figure>` : '';
+  const tableHtml = rows.length > 0 ? `<div class="investigator-table-wrap"><table class="contribution-table"><caption>${escapeHtml(caption)}</caption><thead><tr><th scope="col">Feature</th><th scope="col">Value</th><th scope="col">Signed contribution (raw log-odds)</th></tr></thead><tbody>${rows.map((x) => `<tr><td>${escapeHtml(x?.feature ?? 'unknown')}</td><td>${escapeHtml(formatOptionalNumber(x?.value))}</td><td>${escapeHtml(formatOptionalNumber(x?.contribution))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="scope-note">No feature contributions returned.</p>';
+  return `<div class="advisory-panel" role="status">${header}<p>Research-only uncalibrated toy score: <strong>${escapeHtml(formatOptionalNumber(advisory.score))}</strong> (baseline ${escapeHtml(formatOptionalNumber(advisory.baselineScore))}). Deterministic verdict remains separate and unchanged.</p>${barsSvg}${tableHtml}</div>`;
+}
+
+function renderAuditPipelineSummary(auditData) {
+  const counts = auditData?.counts;
+  const awaiting = auditData?.backlog?.publishedAwaitingConsumer;
+  const items = [
+    ['Persisted (outbox)', counts ? counts.total : 'Unavailable'],
+    ['Pending', counts ? counts.pending : 'Unavailable'],
+    ['Consumed', counts ? counts.consumed : 'Unavailable'],
+    ['Awaiting consumer', typeof awaiting === 'number' ? awaiting : 'Unavailable'],
+  ];
+  return `<ul class="audit-pipeline" aria-label="Audit pipeline counts">${items.map(([label, val]) => `<li><span>${escapeHtml(label)}</span><strong>${escapeHtml(val)}</strong></li>`).join('')}</ul>`;
+}
+
+function renderReplayChartAndTable(samples) {
+  if (!Array.isArray(samples) || samples.length === 0) return '<p>No valid replay points available.</p>';
+  const sorted = [...samples].sort((a, b) => a.offsetMs - b.offsetMs);
+  const minOffset = sorted[0].offsetMs;
+  const maxOffset = sorted.at(-1).offsetMs;
+  const lats = sorted.map((s) => s.lat).filter((v) => typeof v === 'number' && Number.isFinite(v));
+  const minLat = Math.min(...lats);
+  const maxLat = Math.max(...lats);
+  const pointsSvg = sorted.map((s) => {
+    const x = maxOffset <= minOffset ? 260 : 48 + Math.round(((s.offsetMs - minOffset) / (maxOffset - minOffset)) * 420);
+    const y = maxLat <= minLat ? 58 : 96 - Math.round(((s.lat - minLat) / (maxLat - minLat)) * 68);
+    return `<circle cx="${x}" cy="${y}" r="5" fill="#92c9ff" stroke="#0b1220" stroke-width="1.5"><title>offset ${escapeHtml(s.offsetMs)} ms, lat ${escapeHtml(s.lat)}, lon ${escapeHtml(s.lon)}</title></circle><text x="${x}" y="${y - 9}" text-anchor="middle" fill="#dce7f6" font-size="10">${escapeHtml(s.offsetMs)}ms</text>`;
+  }).join('');
+  const chart = `<figure class="chart-figure"><figcaption>Latitude in WGS84 degrees against relative offset in milliseconds (<code>relative-replay</code>, UTC unknown). Discrete synthetic samples only; gaps are not interpolated.</figcaption><svg viewBox="0 0 520 124" role="img" aria-label="Relative-time synthetic replay scatter plot without interpolation"><line x1="44" y1="100" x2="480" y2="100" stroke="#6b7f96" stroke-width="1" /><line x1="44" y1="16" x2="44" y2="100" stroke="#6b7f96" stroke-width="1" /><text x="260" y="118" text-anchor="middle" fill="#bdcad6" font-size="10">Relative offset (ms, UTC unknown)</text>${pointsSvg}</svg></figure>`;
+  const table = `<div class="investigator-table-wrap"><table><caption>Generated samples reached so far (not a flight log)</caption><thead><tr><th scope="col">Relative offset (ms)</th><th scope="col">Latitude (WGS84 degrees)</th><th scope="col">Longitude (WGS84 degrees)</th><th scope="col">Evidence ref</th><th scope="col">Source &amp; clock</th></tr></thead><tbody>${sorted.map((s) => `<tr><td>${escapeHtml(s.offsetMs)}</td><td>${escapeHtml(s.lat)}</td><td>${escapeHtml(s.lon)}</td><td>${escapeHtml(s.evidenceRef)}</td><td>synthetic · relative-replay (UTC unknown)</td></tr>`).join('')}</tbody></table></div>`;
+  return `${chart}${table}`;
+}
+
+function renderEvaluationSection(report) {
+  const status = report?.status === 'ready' ? report.data?.status : null;
+  const baselines = report?.status === 'ready' && Array.isArray(report.data?.baselines) ? report.data.baselines : [];
+  const tableHtml = baselines.length > 0 ? `<div class="investigator-table-wrap"><table class="evaluation-table"><caption>Authorized evaluation baseline comparison</caption><thead><tr><th scope="col">Baseline / Model</th><th scope="col">Scenario family</th><th scope="col">Cases</th><th scope="col">TP</th><th scope="col">FP</th><th scope="col">TN</th><th scope="col">FN</th><th scope="col">Abstained</th></tr></thead><tbody>${baselines.map((r) => `<tr><td>${escapeHtml(r.model)}</td><td>${escapeHtml(r.family)}</td><td>${escapeHtml(r.cases)}</td><td>${escapeHtml(r.tp)}</td><td>${escapeHtml(r.fp)}</td><td>${escapeHtml(r.tn)}</td><td>${escapeHtml(r.fn)}</td><td>${escapeHtml(r.abstained)}</td></tr>`).join('')}</tbody></table></div>` : '';
+  return `<section class="sub-panel" aria-labelledby="evaluation-heading"><h3 id="evaluation-heading">Evaluation &amp; baseline comparison</h3><p>Independent held-out evaluation requires approved data and labels.</p><button type="button" class="eval-status-btn" ${report?.status === 'loading' ? 'disabled' : ''}>Check evaluation status</button>${report?.status === 'error' ? '<p role="alert">Evaluation status unavailable.</p>' : ''}${status === 'BLOCKED' ? `<p role="status"><strong>Evaluation: BLOCKED</strong> &middot; ${escapeHtml(report.data.reason)} &middot; Dataset ${escapeHtml(report.data.datasetStatus)} &middot; Blind evaluation ${escapeHtml(report.data.blindEvaluationStatus)}.</p>` : ''}${tableHtml}</section>`;
 }
 
 function renderEvidenceObservationSummary(parsed) {
@@ -70,6 +143,15 @@ function renderEvidenceObservationSummary(parsed) {
   return `<ul class="evidence-observations">${items.map((row) => `<li>${row}</li>`).join('')}</ul>`;
 }
 
+function renderServiceEventTimeline(parsed) {
+  const events = parsed?.serviceEvents?.events;
+  if (!Array.isArray(events)) return '<p class="scope-note">Service event sequence not recorded in this artifact.</p>';
+  if (!events.length) return '<p class="scope-note">No service events recorded in this artifact.</p>';
+  const value = (v) => (typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))) ? escapeHtml(v) : 'Not recorded';
+  const rows = events.slice(0, 50).map((event) => `<tr><td>${value(event?.seq)}</td><td>${value(event?.kind)}</td><td>${value(event?.eventId)}</td><td>${value(event?.sourceTimestampUtcMs)}</td><td>${value(event?.receivedAtUtcMs)}</td></tr>`).join('');
+  return `<div class="investigator-table-wrap"><table class="evidence-timeline"><caption>Recorded service events, in artifact order (first ${Math.min(events.length, 50)} of ${events.length})</caption><thead><tr><th scope="col">Sequence</th><th scope="col">Event</th><th scope="col">Event ID</th><th scope="col">Source time (UTC ms)</th><th scope="col">Received time (UTC ms)</th></tr></thead><tbody>${rows}</tbody></table></div><p class="scope-note">Times and sequence are recorded values; clock bounds and cross-source ordering are not established. ${events.length > 50 ? 'Additional events are available in the raw JSON below.' : ''}</p>`;
+}
+
 function renderEvidenceDrilldown(findingId, refId, detail) {
   if (!detail?.expanded) return '';
   if (detail.status === 'loading') {
@@ -86,6 +168,10 @@ function renderEvidenceDrilldown(findingId, refId, detail) {
       <div class="evidence-drilldown" data-finding-id="${escapeHtml(findingId)}" data-ref-id="${escapeHtml(refId)}">
         <p class="scope-note">Artifact <code>${escapeHtml(d.name)}</code> (${escapeHtml(d.bytes)} bytes, SHA-256 <code>${escapeHtml(d.sha256)}</code> — local byte integrity verified; provenance unauthenticated).</p>
         ${renderEvidenceObservationSummary(d.parsed)}
+        ${renderServiceEventTimeline(d.parsed)}
+        <button type="button" class="evidence-advisory-btn" data-finding-id="${escapeHtml(findingId)}" data-ref-id="${escapeHtml(refId)}" ${detail.advisory?.status === 'loading' ? 'disabled' : ''}>${detail.advisory?.status === 'loading' ? 'Checking evidence...' : 'Check ML eligibility'}</button>
+        ${detail.advisory?.status === 'ready' ? renderContributionChartAndTable(detail.advisory.data, { caption: 'Unverified synthetic window contributions', evidenceRefLabel: refId }) : ''}
+        ${detail.advisory?.status === 'error' ? '<p role="alert">Evidence advisory unavailable; deterministic finding unchanged.</p>' : ''}
         <pre class="evidence-json">${escapeHtml(rawText)}</pre>
       </div>
     `;
@@ -137,17 +223,60 @@ export function renderInvestigatorHtml(state) {
     } else {
       evidenceHtml = `${artifactListHtml}<p class="uncertainty">No evidence references recorded.</p>`;
     }
+    const reviews = Array.isArray(entry?.humanReviews) ? entry.humanReviews : [];
+    const reviewStatus = state.reviewStatusByFinding?.[f.findingId];
+    const draft = reviewStatus?.draft ?? {};
+    const recorded = (value) => typeof value === 'string' && value.trim() ? escapeHtml(value) : 'Not recorded';
+    const findingContext = `<details class="finding-context"><summary>Finding context and reproduction</summary><p class="scope-note">Recorded in the submitted finding; reproduction text may be a scenario description rather than executable steps.</p><dl><dt>Scenario</dt><dd>${recorded(f.scenarioId)}</dd><dt>Run</dt><dd>${recorded(f.runId)}</dd><dt>Rule</dt><dd>${recorded(f.ruleId)}</dd><dt>Policy</dt><dd>${recorded(f.policyVersion)}</dd><dt>Observed at</dt><dd>${recorded(f.observedAt)}</dd><dt>Reproduction</dt><dd>${recorded(f.reproduction)}</dd></dl></details>`;
+    const reviewsHtml = `
+      ${reviews.length ? `<div class="scope-note"><strong>Owner review notes (non-destructive; not independent two-reviewer adjudication):</strong><p>Reviewer names are owner-supplied; timestamps use the server clock.</p><ul>${reviews.map((r) => `<li><span class="badge badge-unknown">${escapeHtml(r.disposition)}</span> <strong>${escapeHtml(r.reviewerLabel)}</strong>: ${escapeHtml(r.note)}${Number.isFinite(r.reviewedAtUtcMs) && !Number.isNaN(new Date(r.reviewedAtUtcMs).getTime()) ? ` <time datetime="${new Date(r.reviewedAtUtcMs).toISOString()}">${new Date(r.reviewedAtUtcMs).toISOString()}</time>` : ''}</li>`).join('')}</ul></div>` : ''}
+      <details class="review-box" ${reviewStatus?.open ? 'open' : ''}>
+        <summary>Record human review</summary>
+        <form class="review-form" data-finding-id="${escapeHtml(f.findingId)}">
+          <label>Disposition
+            <select name="disposition" required ${reviewStatus?.submitting ? 'disabled' : ''}>
+              <option value="confirmed" ${draft.disposition === 'confirmed' ? 'selected' : ''}>confirmed</option>
+              <option value="disputed" ${draft.disposition === 'disputed' ? 'selected' : ''}>disputed</option>
+              <option value="needs-follow-up" ${draft.disposition === 'needs-follow-up' ? 'selected' : ''}>needs-follow-up</option>
+            </select>
+          </label>
+          <label>Reviewer
+            <input name="reviewerLabel" type="text" maxlength="80" placeholder="Owner / reviewer" value="${escapeHtml(draft.reviewerLabel ?? '')}" ${reviewStatus?.submitting ? 'disabled' : ''} />
+          </label>
+          <label>Review note
+            <input name="note" type="text" required maxlength="500" placeholder="Observation or dispute reason" value="${escapeHtml(draft.note ?? '')}" ${reviewStatus?.submitting ? 'disabled' : ''} />
+          </label>
+          <button type="submit" ${reviewStatus?.submitting ? 'disabled' : ''}>${reviewStatus?.submitting ? 'Saving...' : 'Save review note'}</button>
+          ${reviewStatus?.error ? `<p class="error-banner" role="alert">${escapeHtml(ERROR_MESSAGES[reviewStatus.error] ?? `Unable to save review (${reviewStatus.error}).`)} Retrying this unchanged draft uses the same request ID.</p>` : ''}
+          ${reviewStatus?.saved ? '<p role="status">Review note saved.</p>' : ''}
+        </form>
+      </details>
+    `;
     return `<tr>
-      <td><code>${escapeHtml(f.findingId)}</code><br /><span class="scope-note">${escapeHtml(f.requirementId)} (${escapeHtml(f.ruleId)})</span><br />${sourceHtml}</td>
-      <td><span class="badge ${badgeClass}" data-verdict="${escapeHtml(verdict)}">Verdict: ${escapeHtml(verdict)}</span></td>
+      <td><span class="scope-note"><strong>Stage 1 · Finding</strong></span><br /><code>${escapeHtml(f.findingId)}</code><br /><span class="scope-note">${escapeHtml(f.requirementId)} (${escapeHtml(f.ruleId)})</span><br />${sourceHtml}${findingContext}</td>
+      <td><span class="scope-note"><strong>Stage 3 · Deterministic Verdict</strong></span><br /><span class="badge ${badgeClass}" data-verdict="${escapeHtml(verdict)}">Verdict: ${escapeHtml(verdict)}</span></td>
       <td>${uncertainty}</td>
-      <td>${evidenceHtml}</td>
+      <td><span class="scope-note"><strong>Stage 2 &amp; 4 · Evidence &amp; Advisory</strong></span><br />${evidenceHtml}<span class="scope-note"><strong>Stage 5 · Human Review</strong></span>${reviewsHtml}</td>
     </tr>`;
   }).join('');
 
   const comparable = state.findings.filter((entry) => entry.sourceKind === 'imported-test-artifact' && entry.importMetadata?.verifiedArtifacts?.length);
   const options = (selected) => comparable.map(({ finding }) => `<option value="${escapeHtml(finding.findingId)}" ${finding.findingId === selected ? 'selected' : ''}>${escapeHtml(finding.requirementId)} — ${escapeHtml(finding.verdict)} — ${escapeHtml(finding.findingId)}</option>`).join('');
   const comparison = state.comparison;
+  const toy = state.toyAdvisory;
+  const toyResult = toy?.data?.result;
+  const replay = state.syntheticReplay;
+  const audit = state.auditStatus;
+  const auditHtml = `<section class="sub-panel" aria-labelledby="audit-stream-heading"><h3 id="audit-stream-heading">Audit stream status</h3><p>Counts reflect this incident's committed outbox and audit rows; consumer health is not independently verified. A connected or joined consumer does not guarantee delivery.</p><button type="button" class="audit-status-btn" ${audit?.status === 'loading' ? 'disabled' : ''}>Check audit stream</button>${audit?.status === 'error' ? '<p role="alert">Audit status unavailable.</p>' : ''}${audit?.status === 'ready' ? `${renderAuditPipelineSummary(audit.data)}<p role="status">Relay: ${escapeHtml(audit.data.relayStatus)}; ${audit.data.counts ? `outbox ${escapeHtml(audit.data.counts.total)}, pending ${escapeHtml(audit.data.counts.pending)}, consumed ${escapeHtml(audit.data.counts.consumed)}` : 'counts unavailable'}.</p>${audit.data.backlog ? `<p>Published awaiting consumer: ${escapeHtml(audit.data.backlog.publishedAwaitingConsumer)}; oldest publication: ${audit.data.backlog.oldestPublishedAt ? escapeHtml(audit.data.backlog.oldestPublishedAt) : 'none'}. Counts are separate snapshots.</p>` : ''}${audit.data.components ? `<p>Toy ML: ${escapeHtml(audit.data.components.toyMl)}; consumer: ${escapeHtml(audit.data.components.auditConsumer)}. Process and connection states are not end-to-end health checks.</p>` : ''}${Array.isArray(audit.data.recentAudit) && audit.data.recentAudit.length ? `<div class="investigator-table-wrap"><table><caption>Recent consumed audit events (latest 20)</caption><thead><tr><th scope="col">Outbox ID</th><th scope="col">Category</th><th scope="col">Incident sequence</th><th scope="col">Request trace context</th><th scope="col">Consumed at (UTC)</th></tr></thead><tbody>${audit.data.recentAudit.map((event) => `<tr><td>${escapeHtml(event.outboxId)}</td><td>${escapeHtml(event.category)}</td><td>${event.incidentSeq == null ? 'Not applicable' : escapeHtml(event.incidentSeq)}</td><td>${event.traceparent ? escapeHtml(event.traceparent) : 'Not recorded'}</td><td>${escapeHtml(event.processedAt)}</td></tr>`).join('')}</tbody></table></div>` : ''}` : ''}</section>`;
+  const replayContractValid = replay?.data?.sourceType === 'synthetic' && replay?.data?.clockDomain === 'relative-replay' && replay?.data?.sourceUtcMs === null && replay?.data?.clockUncertaintyMs === null;
+  const replaySamples = replayContractValid && Array.isArray(replay?.data?.points)
+    ? replay.data.points.filter((p) => p && Number.isSafeInteger(p.offsetMs) && p.offsetMs >= 0 && Number.isFinite(p.lat) && p.lat >= -90 && p.lat <= 90 && Number.isFinite(p.lon) && p.lon >= -180 && p.lon <= 180 && typeof p.evidenceRef === 'string' && /^[A-Za-z0-9._-]{1,64}$(?![\s\S])/.test(p.evidenceRef) && p.evidenceRef !== '.' && !p.evidenceRef.includes('..'))
+    : [];
+  const replayHtml = `<section class="sub-panel" aria-labelledby="synthetic-replay-heading"><h3 id="synthetic-replay-heading">Generated synthetic replay</h3><p>Generated coordinates, not a flight log or live aircraft. Relative time only; use Refresh to inspect the current sample.</p><div role="group" aria-label="Synthetic replay controls">${['play', 'pause', 'restart', 'refresh'].map((action) => `<button type="button" class="synthetic-replay-btn" data-action="${action}" ${replay?.status === 'loading' ? 'disabled' : ''}>${action === 'refresh' ? 'Refresh' : action[0].toUpperCase() + action.slice(1)}</button>`).join(' ')} ${[0.5, 1, 2].map((speed) => `<button type="button" class="synthetic-replay-btn" data-action="speed" data-speed="${speed}" ${replay?.status === 'loading' ? 'disabled' : ''}>${speed}x speed</button>`).join(' ')}</div>${replay?.status === 'loading' ? '<p role="status">Updating synthetic replay...</p>' : ''}${replay?.status === 'error' || (replay?.status === 'ready' && !replayContractValid) ? '<p role="alert">Synthetic replay unavailable or source/clock metadata invalid.</p>' : ''}${replay?.status === 'ready' && replayContractValid ? `<p role="status">${replay.data.playing ? 'Playing' : 'Paused'}; relative ${escapeHtml(replay.data.positionMs)} ms; speed ${escapeHtml(replay.data.speed)}x; UTC unknown.</p>${renderReplayChartAndTable(replaySamples)}` : ''}</section>`;
+  const toyHtml = `<section class="sub-panel" aria-labelledby="toy-advisory-heading"><h3 id="toy-advisory-heading">Toy ML demonstration</h3><div class="fixture-banner">Fixed hand-created fixture, not this incident or finding. Toy-trained, uncalibrated and research-only; clock bounds are fixture assumptions. No operational prediction or accuracy claim.</div><button type="button" class="toy-advisory-btn" ${toy?.status === 'loading' ? 'disabled' : ''}>${toy?.status === 'loading' ? 'Running toy example...' : 'Run toy example'}</button>${toy?.status === 'error' ? '<p role="alert">Toy example unavailable. Findings remain unchanged.</p>' : ''}${toy?.status === 'ready' ? renderContributionChartAndTable(toyResult, { caption: 'Fixture feature contributions', evidenceRefLabel: 'Fixed hand-created fixture (not this incident)' }) : ''}<p>Finding-specific advisory: ordinary captured artifacts abstain when the observation window or clock basis is unverified.</p></section>`;
+  const evaluationHtml = renderEvaluationSection(state.evaluationReport);
+  const position = state.positionReceipt;
+  const positionHtml = `<section class="sub-panel" aria-labelledby="position-receipt-heading"><h3 id="position-receipt-heading">Position receipt advisory</h3><p>Owner-scoped, process-local and non-durable. The device ID is a local authenticated-session alias, not hardware identity. Timestamps are measured after the position write commits, not at packet arrival. Sequence is server-assigned receipt order, not source continuity. Toy-trained, uncalibrated research only; not a deterministic finding or device assessment.</p><form class="position-receipt-form"><label>Incident participant ID <input name="participantId" required maxlength="64" value="${escapeHtml(position?.participantId ?? '')}" placeholder="part-2" /></label><button type="submit" ${position?.status === 'loading' ? 'disabled' : ''}>${position?.status === 'loading' ? 'Capturing receipts...' : 'Capture position receipts'}</button></form><form class="position-existing-form"><label>Existing receipt evidence ID <input name="evidenceId" required maxlength="64" placeholder="obs-..." /></label><button type="submit">Check existing receipt advisory</button></form><p>Each window is an as-of capture; later receipts are excluded.</p>${position?.status === 'error' ? `<p role="alert">${position.error === 'insufficient-server-observations' ? 'At least two recent committed position receipts are required.' : `Position receipt request unavailable (${escapeHtml(position.error)}).`}</p>` : ''}${position?.status === 'ready' ? `<p role="status">Evidence <code>${escapeHtml(position.window.evidenceId)}</code> · run <code>${escapeHtml(position.window.window?.runId ?? position.advisory?.data?.runId ?? 'not returned')}</code> · ${position.window.window?.observations ? `${escapeHtml(position.window.window.observations.length)} server receipts.` : 'Existing capture; receipt count not returned.'}</p><button type="button" class="position-advisory-btn" ${position.advisory?.status === 'loading' ? 'disabled' : ''}>Check receipt advisory</button>${position.advisory?.status === 'error' ? '<p role="alert">Receipt advisory unavailable; the deterministic finding is unchanged.</p>' : ''}${position.advisory?.status === 'ready' ? renderContributionChartAndTable(position.advisory.data, { caption: 'Position receipt advisory contributions', evidenceRefLabel: position.window.evidenceId }) : ''}` : ''}</section>`;
   const comparisonHtml = comparable.length >= 2 ? `<section class="finding-comparison" aria-labelledby="comparison-heading">
     <h3 id="comparison-heading">Compare findings</h3>
     <p>Select two imported findings for the same requirement. These are separate synthetic runs; matching requirements alone do not establish an independently controlled pair.</p>
@@ -161,7 +290,7 @@ export function renderInvestigatorHtml(state) {
 
   return `
     <h2 id="investigator-heading">Investigator findings (synthetic, owner-scoped)</h2>
-    <p class="scope-note">Synthetic research findings only. Imported test artifacts verify local SHA-256 byte integrity against a run manifest (not independently authenticated provenance); manual summaries have no artifact verification. No model score, explanation, chart, or real-time operational claim is available in this view.</p>
+    <p class="scope-note">Synthetic research findings only. Imported test artifacts verify local SHA-256 byte integrity against a run manifest (not independently authenticated provenance); manual summaries have no artifact verification. Finding-specific advisories abstain when observation scope or clock evidence is unverified. The separate toy example is uncalibrated. No operational or real-time claim is made.</p>
     <form id="investigator-form" class="investigator-form">
       <label>Finding target ID
         <input id="investigator-incident-id" name="incidentId" type="text" required value="${escapeHtml(state.incidentId)}" placeholder="inc-..." />
@@ -173,7 +302,13 @@ export function renderInvestigatorHtml(state) {
     </form>
     <p id="investigator-status" class="${state.status === 'error' ? 'error-banner' : 'scope-note'}" role="${state.status === 'error' ? 'alert' : 'status'}" aria-live="polite">${escapeHtml(statusText)}</p>
     ${state.status === 'ready' ? `
-      ${comparisonHtml}
+      <ol class="journey-stages" aria-label="Investigator review stages">
+        <li>1. Finding</li>
+        <li>2. Evidence &amp; Integrity</li>
+        <li>3. Deterministic Verdict</li>
+        <li>4. ML Advisory / Abstention</li>
+        <li>5. Human Review</li>
+      </ol>
       <div class="investigator-table-wrap">
         <table id="investigator-table" class="investigator-table">
           <caption>Authorized synthetic testing findings for incident <code>${escapeHtml(state.incidentId)}</code></caption>
@@ -188,18 +323,70 @@ export function renderInvestigatorHtml(state) {
           <tbody>${rows}</tbody>
         </table>
       </div>
+      ${comparisonHtml}
+      ${toyHtml}
+      ${positionHtml}
+      ${replayHtml}
+      ${auditHtml}
+      ${evaluationHtml}
     ` : ''}
   `;
 }
 
-export function mountInvestigatorView({ container, fetchFindings, fetchEvidence = null }) {
+export function mountInvestigatorView({ container, fetchFindings, fetchEvidence = null, submitReview = null, fetchToyAdvisory = null, fetchEvidenceAdvisory = null, requestSyntheticReplay = null, fetchAuditStreamStatus = null, fetchEvaluationStatus = null, createPositionReceiptWindow = null, fetchPositionReceiptAdvisory = null }) {
   if (!container) return { setIncidentId: () => {} };
   let state = createInitialInvestigatorState();
   let lastTokenValue = '';
   let requestGeneration = 0;
   let comparisonGeneration = 0;
+  let positionGeneration = 0;
+  let replayTimer = null;
+  const stopReplayTimer = () => {
+    if (replayTimer) { clearTimeout(replayTimer); replayTimer = null; }
+  };
+  const scheduleReplayPoll = (generation, incidentId, token) => {
+    stopReplayTimer();
+    if (typeof requestSyntheticReplay !== 'function') return;
+    replayTimer = setTimeout(async () => {
+      replayTimer = null;
+      if (generation !== requestGeneration || !container.isConnected) return;
+      try {
+        const data = await requestSyntheticReplay('', { incidentId, token });
+        if (generation !== requestGeneration || !container.isConnected) return;
+        state = { ...state, syntheticReplay: { status: 'ready', data } };
+        render();
+        if (data?.playing) scheduleReplayPoll(generation, incidentId, token);
+      } catch {
+        if (generation !== requestGeneration || !container.isConnected) return;
+        state = { ...state, syntheticReplay: { status: 'error' } };
+        render();
+      }
+    }, 1000);
+  };
+  // Async renders must not steal focus if the user moved to another control.
+  const focusIfUnmoved = (target) => {
+    const active = document.activeElement;
+    if (active === document.body) return target;
+    if (typeof target === 'string' && active?.matches(target)) return target;
+    if (target && typeof target === 'object' && active?.dataset?.findingId === target.findingId && active?.dataset?.refId === target.refId) return target;
+    return null;
+  };
 
   const render = (focusTarget = null) => {
+    // Preserve the control the user moved to while a request was pending. Build a
+    // structural path without interpolating user-provided IDs into a selector.
+    const active = document.activeElement;
+    let focusPath = null, selection = null, focusSignature = null;
+    if (active && container.contains(active)) {
+      const parts = [];
+      for (let node = active; node && node !== container; node = node.parentElement) {
+        const siblings = Array.from(node.parentElement?.children ?? []).filter((item) => item.tagName === node.tagName);
+        parts.unshift(`${node.tagName.toLowerCase()}:nth-of-type(${siblings.indexOf(node) + 1})`);
+      }
+      focusPath = parts.join(' > ');
+      focusSignature = [active.tagName, active.id, active.getAttribute('name'), active.className, active.getAttribute('data-finding-id'), active.getAttribute('data-ref-id'), active.getAttribute('data-action'), active.getAttribute('data-speed')];
+      if (typeof active.selectionStart === 'number') selection = [active.selectionStart, active.selectionEnd, active.selectionDirection];
+    }
     const incidentInput = container.querySelector('#investigator-incident-id');
     const tokenInput = container.querySelector('#investigator-token');
     if (incidentInput) state = { ...state, incidentId: incidentInput.value };
@@ -210,15 +397,137 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
     const form = container.querySelector('#investigator-form');
     for (const input of form?.querySelectorAll('input') ?? []) {
       input.addEventListener('input', () => {
+        stopReplayTimer();
         requestGeneration += 1;
-        comparisonGeneration += 1;
-        state = { ...state, status: 'idle', error: null, findings: [], evidenceDetails: {}, comparison: null, comparisonSelection: null };
-        container.querySelector('.investigator-table-wrap')?.remove();
+        stopReplayTimer();
+      comparisonGeneration += 1;
+        positionGeneration += 1;
+        state = { ...state, status: 'idle', error: null, findings: [], evidenceDetails: {}, comparison: null, comparisonSelection: null, reviewStatusByFinding: {}, toyAdvisory: null, syntheticReplay: null, auditStatus: null, evaluationReport: null, positionReceipt: null };
+        container.querySelector('#investigator-table')?.closest('.investigator-table-wrap')?.remove();
+        container.querySelector('.journey-stages')?.remove();
         container.querySelector('.finding-comparison')?.remove();
+        container.querySelector('section[aria-labelledby="toy-advisory-heading"]')?.remove();
+        container.querySelector('section[aria-labelledby="synthetic-replay-heading"]')?.remove();
+        container.querySelector('section[aria-labelledby="audit-stream-heading"]')?.remove();
+        container.querySelector('section[aria-labelledby="evaluation-heading"]')?.remove();
+        container.querySelector('section[aria-labelledby="position-receipt-heading"]')?.remove();
         const status = container.querySelector('#investigator-status');
         if (status) { status.textContent = 'Credentials changed. Load findings again.'; status.setAttribute('role', 'status'); }
         const button = container.querySelector('#investigator-load-btn');
         if (button) { button.disabled = false; button.textContent = 'Load synthetic findings'; }
+      });
+    }
+    container.querySelector('.position-receipt-form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const participantId = String(new FormData(event.currentTarget).get('participantId') ?? '').trim();
+      const incidentId = container.querySelector('#investigator-incident-id')?.value.trim() || state.incidentId;
+      const token = container.querySelector('#investigator-token')?.value.trim() || lastTokenValue;
+      const generation = requestGeneration, positionRequest = ++positionGeneration;
+      state = { ...state, positionReceipt: { status: 'loading', participantId } }; render();
+      try {
+        if (typeof createPositionReceiptWindow !== 'function') throw new Error('unavailable');
+        const window = await createPositionReceiptWindow('', { incidentId, token, participantId });
+        if (generation !== requestGeneration || positionRequest !== positionGeneration) return;
+        state = { ...state, positionReceipt: { status: 'ready', participantId, window } };
+      } catch (error) { if (generation !== requestGeneration || positionRequest !== positionGeneration) return; state = { ...state, positionReceipt: { status: 'error', participantId, error: error?.message || 'unavailable' } }; }
+      render(focusIfUnmoved('.position-receipt-form button'));
+    });
+    const checkPosition = async (evidenceId) => {
+      const generation = requestGeneration, positionRequest = ++positionGeneration;
+      const incidentId = container.querySelector('#investigator-incident-id')?.value.trim() || state.incidentId;
+      const token = container.querySelector('#investigator-token')?.value.trim() || lastTokenValue;
+      const current = state.positionReceipt;
+      const window = current?.window?.evidenceId === evidenceId ? current.window : { evidenceId };
+      state = { ...state, positionReceipt: { status: 'ready', participantId: current?.participantId ?? '', window, advisory: { status: 'loading' } } }; render();
+      try {
+        if (typeof fetchPositionReceiptAdvisory !== 'function') throw new Error('unavailable');
+        const data = await fetchPositionReceiptAdvisory('', { incidentId, token, evidenceId });
+        if (generation !== requestGeneration || positionRequest !== positionGeneration) return;
+        state = { ...state, positionReceipt: { ...state.positionReceipt, advisory: { status: 'ready', data } } };
+      } catch { if (generation !== requestGeneration || positionRequest !== positionGeneration) return; state = { ...state, positionReceipt: { ...state.positionReceipt, advisory: { status: 'error' } } }; }
+      render(focusIfUnmoved('.position-advisory-btn'));
+    };
+    container.querySelector('.position-existing-form')?.addEventListener('submit', (event) => { event.preventDefault(); const evidenceId = String(new FormData(event.currentTarget).get('evidenceId') ?? '').trim(); if (evidenceId) void checkPosition(evidenceId); });
+    container.querySelector('.position-advisory-btn')?.addEventListener('click', () => { if (state.positionReceipt?.window?.evidenceId) void checkPosition(state.positionReceipt.window.evidenceId); });
+    container.querySelector('.audit-status-btn')?.addEventListener('click', async () => {
+      const generation = requestGeneration;
+      const incidentId = container.querySelector('#investigator-incident-id')?.value.trim() || state.incidentId;
+      const token = container.querySelector('#investigator-token')?.value.trim() || lastTokenValue;
+      state = { ...state, auditStatus: { status: 'loading' } }; render();
+      try {
+        if (typeof fetchAuditStreamStatus !== 'function') throw new Error('unavailable');
+        const data = await fetchAuditStreamStatus('', { incidentId, token });
+        if (generation !== requestGeneration) return;
+        state = { ...state, auditStatus: { status: 'ready', data } };
+      } catch { if (generation !== requestGeneration) return; state = { ...state, auditStatus: { status: 'error' } }; }
+      render(focusIfUnmoved('.audit-status-btn'));
+    });
+    for (const button of container.querySelectorAll('.synthetic-replay-btn')) {
+      button.addEventListener('click', async () => {
+        stopReplayTimer();
+        const generation = requestGeneration, action = button.dataset.action, speedAttr = button.dataset.speed;
+        const incidentId = container.querySelector('#investigator-incident-id')?.value.trim() || state.incidentId;
+        const token = container.querySelector('#investigator-token')?.value.trim() || lastTokenValue;
+        state = { ...state, syntheticReplay: { status: 'loading' } }; render();
+        try {
+          if (typeof requestSyntheticReplay !== 'function') throw new Error('unavailable');
+          const data = await requestSyntheticReplay('', { incidentId, token, action: action === 'refresh' ? null : action, speed: action === 'speed' ? Number(speedAttr) : undefined });
+          if (generation !== requestGeneration) return;
+          state = { ...state, syntheticReplay: { status: 'ready', data } };
+          if (data?.playing) scheduleReplayPoll(generation, incidentId, token);
+        } catch { if (generation !== requestGeneration) return; state = { ...state, syntheticReplay: { status: 'error' } }; }
+        render(focusIfUnmoved(speedAttr ? `.synthetic-replay-btn[data-action="${action}"][data-speed="${speedAttr}"]` : `.synthetic-replay-btn[data-action="${action}"]`));
+      });
+    }
+    container.querySelector('.eval-status-btn')?.addEventListener('click', async () => {
+      const generation = requestGeneration;
+      const incidentId = container.querySelector('#investigator-incident-id')?.value.trim() || state.incidentId;
+      const token = container.querySelector('#investigator-token')?.value.trim() || lastTokenValue;
+      state = { ...state, evaluationReport: { status: 'loading' } }; render();
+      try {
+        if (typeof fetchEvaluationStatus !== 'function') throw new Error('unavailable');
+        const data = await fetchEvaluationStatus('', { incidentId, token });
+        if (generation !== requestGeneration) return;
+        state = { ...state, evaluationReport: { status: 'ready', data } };
+      } catch { if (generation !== requestGeneration) return; state = { ...state, evaluationReport: { status: 'error' } }; }
+      render(focusIfUnmoved('.eval-status-btn'));
+    });
+    container.querySelector('.toy-advisory-btn')?.addEventListener('click', async () => {
+      const generation = requestGeneration;
+      const incidentId = container.querySelector('#investigator-incident-id')?.value.trim() || state.incidentId;
+      const token = container.querySelector('#investigator-token')?.value.trim() || lastTokenValue;
+      state = { ...state, toyAdvisory: { status: 'loading' } };
+      render();
+      try {
+        if (typeof fetchToyAdvisory !== 'function') throw new Error('unavailable');
+        const data = await fetchToyAdvisory('', { incidentId, token });
+        if (generation !== requestGeneration) return;
+        state = { ...state, toyAdvisory: { status: 'ready', data } };
+      } catch {
+        if (generation !== requestGeneration) return;
+        state = { ...state, toyAdvisory: { status: 'error' } };
+      }
+      render(focusIfUnmoved('.toy-advisory-btn'));
+    });
+    for (const btn of container.querySelectorAll('.evidence-advisory-btn')) {
+      btn.addEventListener('click', async () => {
+        const { findingId, refId } = btn.dataset;
+        const key = `${findingId}::${refId}`;
+        const generation = requestGeneration;
+        const incidentId = container.querySelector('#investigator-incident-id')?.value.trim() || state.incidentId;
+        const token = container.querySelector('#investigator-token')?.value.trim() || lastTokenValue;
+        const setAdvisory = (advisory) => { const current = state.evidenceDetails?.[key]; if (current) state = { ...state, evidenceDetails: { ...state.evidenceDetails, [key]: { ...current, advisory } } }; };
+        setAdvisory({ status: 'loading' }); render();
+        try {
+          if (typeof fetchEvidenceAdvisory !== 'function') throw new Error('unavailable');
+          const data = await fetchEvidenceAdvisory('', { incidentId, token, findingId, refId });
+          if (generation !== requestGeneration) return;
+          setAdvisory({ status: 'ready', data });
+        } catch {
+          if (generation !== requestGeneration) return;
+          setAdvisory({ status: 'error' });
+        }
+        render(focusIfUnmoved({ findingId, refId, advisory: true }));
       });
     }
     for (const btn of container.querySelectorAll('.evidence-toggle-btn')) {
@@ -259,18 +568,32 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
           const expanded = state.evidenceDetails?.[key]?.expanded === true;
           state = { ...state, evidenceDetails: { ...state.evidenceDetails, [key]: { expanded, status: 'error', error: err?.message || 'evidence-artifact-not-found', data: null } } };
         }
-        render(focusSel);
+        render(focusIfUnmoved(focusSel));
       });
     }
-    if (focusTarget) {
-      const targetBtn = Array.from(container.querySelectorAll('.evidence-toggle-btn'))
+    const preserved = focusPath ? container.querySelector(`:scope > ${focusPath}`) : null;
+    const sameControl = preserved && JSON.stringify([preserved.tagName, preserved.id, preserved.getAttribute('name'), preserved.className, preserved.getAttribute('data-finding-id'), preserved.getAttribute('data-ref-id'), preserved.getAttribute('data-action'), preserved.getAttribute('data-speed')]) === JSON.stringify(focusSignature);
+    if (sameControl && !preserved.disabled && typeof preserved.focus === 'function') {
+      preserved.focus();
+      if (selection && typeof preserved.setSelectionRange === 'function') preserved.setSelectionRange(...selection);
+    } else if (typeof focusTarget === 'string') {
+      container.querySelector(focusTarget)?.focus();
+    } else if (focusTarget) {
+      const targetBtn = Array.from(container.querySelectorAll(focusTarget.advisory ? '.evidence-advisory-btn' : '.evidence-toggle-btn'))
         .find((b) => b.dataset.findingId === focusTarget.findingId && b.dataset.refId === focusTarget.refId);
       targetBtn?.focus();
     }
     const comparisonForm = container.querySelector('#comparison-form');
     for (const select of comparisonForm?.querySelectorAll('select') ?? []) {
       select.addEventListener('change', () => {
-        state = { ...state, comparisonSelection: { ...state.comparisonSelection, [select.name]: select.value } };
+        stopReplayTimer();
+      comparisonGeneration += 1;
+        state = { ...state, comparison: null, comparisonSelection: { ...state.comparisonSelection, [select.name]: select.value } };
+        container.querySelector('.comparison-columns')?.remove();
+        container.querySelector('.finding-comparison [role="alert"]')?.remove();
+        container.querySelector('.finding-comparison [role="status"]')?.remove();
+        const compareButton = comparisonForm.querySelector('button[type="submit"]');
+        if (compareButton) { compareButton.disabled = false; compareButton.textContent = 'Compare evidence'; }
       });
     }
     comparisonForm?.addEventListener('submit', async (event) => {
@@ -281,11 +604,11 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
       const generation = ++comparisonGeneration;
       if (!left || !right || left === right || left.finding.requirementId !== right.finding.requirementId) {
         state = { ...state, comparison: { status: 'error', error: 'Choose two different imported findings for the same requirement.' } };
-        render();
+        render(focusIfUnmoved('#comparison-form button[type="submit"]'));
         return;
       }
-      const incidentId = container.querySelector('#investigator-incident-id')?.value.trim();
-      const token = container.querySelector('#investigator-token')?.value.trim();
+      const incidentId = container.querySelector('#investigator-incident-id')?.value.trim() || state.incidentId;
+      const token = container.querySelector('#investigator-token')?.value.trim() || lastTokenValue;
       const scopeGeneration = requestGeneration;
       state = { ...state, comparison: { status: 'loading' } };
       render();
@@ -300,8 +623,60 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
         if (scopeGeneration !== requestGeneration || generation !== comparisonGeneration) return;
         state = { ...state, comparison: { status: 'error', error: 'Evidence could not be loaded or failed its integrity check.' } };
       }
-      render();
+      render(focusIfUnmoved('#comparison-form button[type="submit"]'));
     });
+    for (const reviewForm of container.querySelectorAll('.review-form')) {
+      const findingId = reviewForm.dataset.findingId ?? '';
+      const box = reviewForm.closest('.review-box');
+      box?.addEventListener('toggle', () => {
+        if (!box.isConnected || !findingId) return;
+        const current = state.reviewStatusByFinding?.[findingId] ?? {};
+        state = { ...state, reviewStatusByFinding: { ...state.reviewStatusByFinding, [findingId]: { ...current, open: box.open } } };
+      });
+      const rememberDraft = () => {
+        const data = new FormData(reviewForm);
+        const current = state.reviewStatusByFinding?.[findingId] ?? {};
+        const draft = { disposition: String(data.get('disposition') ?? 'confirmed'), reviewerLabel: String(data.get('reviewerLabel') ?? ''), note: String(data.get('note') ?? '') };
+        const previous = current.draft;
+        const unchanged = previous && draft.disposition === previous.disposition && draft.reviewerLabel.trim() === previous.reviewerLabel.trim() && draft.note.trim() === previous.note.trim();
+        state = { ...state, reviewStatusByFinding: { ...state.reviewStatusByFinding, [findingId]: { ...current, open: true, saved: false, clientReviewId: unchanged ? current.clientReviewId : null, draft } } };
+      };
+      reviewForm.addEventListener('input', rememberDraft);
+      reviewForm.addEventListener('change', rememberDraft);
+      reviewForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const findingId = reviewForm.dataset.findingId ?? '';
+        if (!findingId || typeof submitReview !== 'function') return;
+        const formData = new FormData(reviewForm);
+        const disposition = String(formData.get('disposition') ?? 'confirmed');
+        const reviewerLabel = String(formData.get('reviewerLabel') ?? '').trim();
+        const note = String(formData.get('note') ?? '').trim();
+        if (!note) return;
+        const incidentId = container.querySelector('#investigator-incident-id')?.value.trim() || state.incidentId;
+        const token = container.querySelector('#investigator-token')?.value.trim() || lastTokenValue;
+        const generation = requestGeneration;
+        const draft = { disposition, reviewerLabel, note };
+        const clientReviewId = state.reviewStatusByFinding?.[findingId]?.clientReviewId ?? crypto.randomUUID();
+        state = { ...state, reviewStatusByFinding: { ...state.reviewStatusByFinding, [findingId]: { submitting: true, error: null, draft, open: true, clientReviewId } } };
+        render();
+        try {
+          const updated = await submitReview('', { incidentId, token, findingId, disposition, note, reviewerLabel, clientReviewId });
+          if (generation !== requestGeneration) return;
+          state = {
+            ...state,
+            findings: state.findings.map((item) => item.finding?.findingId === findingId ? { ...item, humanReviews: updated.humanReviews ?? item.humanReviews } : item),
+            reviewStatusByFinding: { ...state.reviewStatusByFinding, [findingId]: { submitting: false, error: null, saved: true, open: true } },
+          };
+        } catch (err) {
+          if (generation !== requestGeneration) return;
+          state = {
+            ...state,
+            reviewStatusByFinding: { ...state.reviewStatusByFinding, [findingId]: { submitting: false, error: err?.message || 'review-failed', draft, open: true, clientReviewId } },
+          };
+        }
+        render(focusIfUnmoved(`.review-form[data-finding-id="${findingId}"] button[type="submit"]`));
+      });
+    }
     form?.addEventListener('submit', async (event) => {
       event.preventDefault();
       const idVal = container.querySelector('#investigator-incident-id')?.value.trim() ?? '';
@@ -312,8 +687,9 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
         render();
         return;
       }
+      stopReplayTimer();
       comparisonGeneration += 1;
-      state = { ...state, incidentId: idVal, status: 'loading', error: null, findings: [], evidenceDetails: {}, comparison: null, comparisonSelection: null };
+      state = { ...state, positionReceipt: null, incidentId: idVal, status: 'loading', error: null, findings: [], evidenceDetails: {}, comparison: null, comparisonSelection: null, reviewStatusByFinding: {}, toyAdvisory: null, syntheticReplay: null, auditStatus: null, evaluationReport: null };
       const generation = ++requestGeneration;
       render();
       try {
@@ -339,7 +715,7 @@ export function mountInvestigatorView({ container, fetchFindings, fetchEvidence 
           evidenceDetails: {},
         };
       }
-      render();
+      render(focusIfUnmoved('#comparison-form button[type="submit"]'));
     });
   };
 

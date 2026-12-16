@@ -26,6 +26,35 @@ function makeFinding(overrides = {}) {
   };
 }
 
+test('review retries remain idempotent after service restart', async () => {
+  const dataDir = mkdtempSync(join(getOwnedTestRoot(), 'review-retry-'));
+  let srv = createIncidentServer({ INCIDENT_DATA_DIR: dataDir });
+  try {
+    let address = await srv.start();
+    let base = `http://${address.host}:${address.port}`;
+    const incident = await (await fetch(`${base}/v1/incidents`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Retry', ownerName: 'Owner' }) })).json();
+    const headers = { 'content-type': 'application/json', authorization: `Bearer ${incident.ownerToken}` };
+    const path = `/v1/incidents/${incident.incidentId}/findings`;
+    assert.equal((await fetch(base + path, { method: 'POST', headers, body: JSON.stringify({ finding: makeFinding() }) })).status, 201);
+    const body = JSON.stringify({ disposition: 'confirmed', note: 'Checked', clientReviewId: 'retry-after-restart' });
+    const first = await fetch(`${base}${path}/find-1/review`, { method: 'POST', headers, body });
+    assert.equal(first.status, 201);
+    const reviewId = (await first.json()).review.reviewId;
+    await srv.close();
+    srv = createIncidentServer({ INCIDENT_DATA_DIR: dataDir });
+    address = await srv.start();
+    base = `http://${address.host}:${address.port}`;
+    const retry = await fetch(`${base}${path}/find-1/review`, { method: 'POST', headers, body });
+    assert.equal(retry.status, 200);
+    const result = await retry.json();
+    assert.equal(result.review.reviewId, reviewId);
+    assert.equal(result.humanReviews.length, 1);
+  } finally {
+    await srv.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test('owner-scoped findings endpoints enforce authorization, cross-incident isolation, and finding validation', async () => {
   const srv = createIncidentServer({ INCIDENT_DATA_DIR: undefined, INCIDENT_TEST_ROOT: undefined });
   const { host, port } = await srv.start();
@@ -252,12 +281,59 @@ test('owner-authorized artifact import verifies manifest/digest/scope and reject
     assert.equal((await fetch(`${base}/v1/incidents/${inc1.incidentId}/findings/f-import-1/evidence/ev-missing`, { headers: { authorization: `Bearer ${inc1.ownerToken}` } })).status, 404);
     assert.equal((await fetch(`${base}/v1/incidents/${inc1.incidentId}/findings/f-import-1/evidence/..%2Fetc%2Fpasswd`, { headers: { authorization: `Bearer ${inc1.ownerToken}` } })).status, 404);
 
-    // Closed incident denies evidence read
+    // Non-destructive owner-authorized human review annotation
+    const reviewUrl = `${base}/v1/incidents/${inc1.incidentId}/findings/f-import-1/review`;
+    assert.equal((await fetch(reviewUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${joined.participantToken}` },
+      body: JSON.stringify({ disposition: 'confirmed', note: 'Participant cannot review.' }),
+    })).status, 403);
+    assert.equal((await fetch(reviewUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${inc1.ownerToken}` },
+      body: JSON.stringify({ disposition: 'invalid', note: 'Bad disposition.' }),
+    })).status, 400);
+    const revRes = await fetch(reviewUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${inc1.ownerToken}` },
+      body: JSON.stringify({ disposition: 'disputed', note: 'Confirmed defect reproduction on Browser B.', reviewerLabel: 'Lead Reviewer', clientReviewId: 'review-retry-1' }),
+    });
+    assert.equal(revRes.status, 201);
+    const revBody = await revRes.json();
+    assert.equal(revBody.finding.verdict, 'FAIL');
+    assert.equal(revBody.humanReviews.length, 1);
+    assert.equal(revBody.humanReviews[0].disposition, 'disputed');
+    assert.equal(revBody.importedEvidenceBlobs, undefined);
+    const retryReview = (note, clientReviewId = 'review-retry-1') => fetch(reviewUrl, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${inc1.ownerToken}` },
+      body: JSON.stringify({ disposition: 'disputed', note, reviewerLabel: 'Lead Reviewer', clientReviewId }),
+    });
+    const retried = await retryReview('Confirmed defect reproduction on Browser B.');
+    assert.equal(retried.status, 200);
+    assert.equal((await retried.json()).review.reviewId, revBody.review.reviewId);
+    assert.equal((await retryReview('Different note.')).status, 409);
+    assert.equal((await retryReview('Valid note.', '../bad')).status, 400);
+    assert.equal((await fetch(reviewUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${inc2.ownerToken}` },
+      body: JSON.stringify({ disposition: 'confirmed', note: 'Wrong incident.' }),
+    })).status, 403);
+    const reloaded = await (await fetch(`${base}/v1/incidents/${inc1.incidentId}/findings`, { headers: { authorization: `Bearer ${inc1.ownerToken}` } })).json();
+    const reviewed = reloaded.findings.find((entry) => entry.finding.findingId === 'f-import-1');
+    assert.deepEqual(reviewed.humanReviews, revBody.humanReviews);
+    assert.deepEqual(reviewed.finding, revBody.finding);
+
+    // Closed incident denies evidence read and review
     await fetch(`${base}/v1/incidents/${inc1.incidentId}/close`, {
       method: 'POST',
       headers: { authorization: `Bearer ${inc1.ownerToken}` },
     });
     assert.equal((await fetch(evUrl, { headers: { authorization: `Bearer ${inc1.ownerToken}` } })).status, 403);
+    assert.equal((await fetch(reviewUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${inc1.ownerToken}` },
+      body: JSON.stringify({ disposition: 'confirmed', note: 'After close.' }),
+    })).status, 403);
   } finally {
     await srv.close();
   }

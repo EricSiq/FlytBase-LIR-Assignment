@@ -55,6 +55,68 @@ export async function fetchFindingEvidence(baseUrl, { incidentId, token, finding
   return body;
 }
 
+/** Records a non-destructive owner review annotation on an existing synthetic finding. */
+export async function fetchToyAdvisory(baseUrl, { incidentId, token }) {
+  const res = await fetch(`${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/toy-advisory`, { headers: { authorization: `Bearer ${token}` }, cache: 'no-store' });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || 'toy-advisory-unavailable');
+  return body;
+}
+
+export async function fetchEvidenceAdvisory(baseUrl, { incidentId, token, findingId, refId }) {
+  const res = await fetch(`${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/findings/${encodeURIComponent(findingId)}/evidence/${encodeURIComponent(refId)}/advisory`, { headers: { authorization: `Bearer ${token}` }, cache: 'no-store' });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || 'advisory-unavailable');
+  return body;
+}
+
+export async function requestSyntheticReplay(baseUrl, { incidentId, token, action, speed }) {
+  const response = await fetch(`${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/synthetic-replay`, action
+    ? { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(action === 'speed' ? { action, speed } : { action }), cache: 'no-store' }
+    : { headers: { authorization: `Bearer ${token}` }, cache: 'no-store' });
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || 'synthetic-replay-unavailable');
+  return body;
+}
+
+export async function fetchAuditStreamStatus(baseUrl, { incidentId, token }) {
+  const response = await fetch(`${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/audit-stream-status`, { headers: { authorization: `Bearer ${token}` }, cache: 'no-store' });
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || 'audit-status-unavailable');
+  return body;
+}
+
+export async function createPositionReceiptWindow(baseUrl, { incidentId, token, participantId }) {
+  const response = await fetch(`${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/observation-windows`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ participantId, topic: 'position' }), cache: 'no-store' });
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || 'observation-unavailable');
+  return body;
+}
+
+export async function fetchPositionReceiptAdvisory(baseUrl, { incidentId, token, evidenceId }) {
+  const response = await fetch(`${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/observation-windows/${encodeURIComponent(evidenceId)}/advisory`, { headers: { authorization: `Bearer ${token}` }, cache: 'no-store' });
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || 'advisory-unavailable');
+  return body;
+}
+
+export async function submitFindingReview(baseUrl, { incidentId, token, findingId, disposition, note, reviewerLabel, clientReviewId }) {
+  const res = await fetch(
+    `${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/findings/${encodeURIComponent(findingId)}/review`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ disposition, note, reviewerLabel, clientReviewId }),
+    },
+  );
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || `review-failed-${res.status}`);
+  return body;
+}
+
 export async function postSharedMarker(baseUrl, { incidentId, token, label, lat, lon, clientEventId }) {
   const res = await fetch(`${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/markers`, {
     method: 'POST',
@@ -136,4 +198,11 @@ export async function connectIncidentStream(
   } catch (err) {
     if (!signal?.aborted) onError?.(err);
   }
+}
+
+export async function fetchEvaluationStatus(baseUrl, { incidentId, token }) {
+  const response = await fetch(`${baseUrl}/v1/incidents/${encodeURIComponent(incidentId)}/evaluation-status`, { headers: { authorization: `Bearer ${token}` }, cache: 'no-store' });
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || 'evaluation-status-unavailable');
+  return body;
 }

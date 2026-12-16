@@ -46,7 +46,7 @@ test('scoped controller executes all 7 tools with redaction and rejects unknown 
     nowMs: () => now,
   });
 
-  assert.equal(SCOPED_TOOL_NAMES.length, 7);
+  assert.equal(SCOPED_TOOL_NAMES.length, 8);
   assert.equal((await ctrl.invoke('list_requirements', { scenarioId: 'sc-1' })).ok, true);
   assert.equal((await ctrl.invoke('start_isolated_scenario', { scenarioId: 'sc-1' })).ok, true);
   const obs = await ctrl.invoke('observe_participant', { runId: 'run-1', participantId: 'part-1' });

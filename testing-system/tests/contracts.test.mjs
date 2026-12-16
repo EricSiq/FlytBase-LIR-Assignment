@@ -11,7 +11,7 @@ test('contract schemas are valid JSON and specify versioned closed objects', () 
     assert.ok(schema.$id.endsWith(':v1'));
   }
   const tools = JSON.parse(readFileSync(new URL('../contracts/tools.v1.json', import.meta.url)));
-  assert.equal(Object.keys(tools.tools).length, 7);
+  assert.equal(Object.keys(tools.tools).length, 8);
   assert.ok(Object.values(tools.tools).every(tool => tool.additionalProperties === false));
 });
 

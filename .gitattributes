@@ -1,2 +1,4 @@
 # Historical evidence is hashed byte-for-byte in its original manifests.
 testing-system/fixtures/recorded-gptoss-position/**/*.json -text
+ml-engine/toy-model.v1.json text eol=lf
+incident-service/migrations/*.sql text eol=lf

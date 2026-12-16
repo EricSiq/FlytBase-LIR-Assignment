@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:incident-product:toy-ml-inference:v1",
+  "title": "Internal toy inference process request",
+  "description": "A null window requests abstention; non-null windows are unverified research fixtures, not authenticated evidence.",
+  "type": "object", "additionalProperties": false,
+  "required": ["schemaVersion", "window"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "window": { "anyOf": [{ "type": "null" }, { "$ref": "urn:incident-product:toy-ml-window:v1" }] }
+  }
+}

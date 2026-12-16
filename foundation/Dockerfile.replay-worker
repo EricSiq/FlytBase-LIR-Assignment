@@ -1,0 +1,5 @@
+FROM python:3.12-alpine
+WORKDIR /app
+COPY fixture_replay.py replay_worker.py /app/
+USER 10001:10001
+ENTRYPOINT ["python", "-I", "-B", "/app/replay_worker.py"]

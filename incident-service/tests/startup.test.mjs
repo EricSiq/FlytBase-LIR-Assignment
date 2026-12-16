@@ -26,7 +26,9 @@ test('starts on loopback with OS-assigned port, reports ready, and cleans up own
 
     const ready = await fetch(`http://${addr.host}:${addr.port}/readyz`);
     assert.equal(ready.status, 200);
-    assert.equal((await ready.json()).status, 'ready');
+    const readiness = await ready.json();
+    assert.equal(readiness.status, 'ready');
+    assert.deepEqual(readiness.components, { toyMl: 'disabled', auditRelay: 'disabled', auditConsumer: 'unknown' });
 
     await srv.close();
     assert.equal(srv.isReady(), false);
@@ -36,6 +38,21 @@ test('starts on loopback with OS-assigned port, reports ready, and cleans up own
   } finally {
     await srv.close();
   }
+});
+
+test('readiness reports optional ML process exit without taking core incident service offline', async () => {
+  let running = true;
+  const srv = createIncidentServer({ INCIDENT_TOY_ML_ENABLED: '1' }, { mlServiceFactory: async () => ({ isRunning: () => running, close: async () => {} }) });
+  try {
+    const addr = await srv.start();
+    const url = `http://${addr.host}:${addr.port}/readyz`;
+    const before = await (await fetch(url)).json();
+    assert.equal(before.components.toyMl, 'process-running-unverified');
+    running = false;
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).components.toyMl, 'unavailable');
+  } finally { await srv.close(); }
 });
 
 test('startup remains unready until optional video initialization completes and concurrent starts wait', async () => {
