@@ -7,6 +7,8 @@ import { join, resolve } from 'node:path';
 export const REPLAY_WORKER_IMAGE = 'lir-replay-worker:local';
 const MAX_PAYLOAD_BYTES = 65536;
 const MAX_STDERR_BYTES = 4096;
+const MAX_CONCURRENT_WORKERS = 4;
+let activeWorkers = 0;
 const SAFE_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
 function defaultExecDocker(args) {
@@ -148,6 +150,20 @@ export async function cleanupOwnedReplayContainer({
  * Launches the fixed synthetic replay worker image in an isolated disposable container.
  */
 export function launchReplayWorker(
+  request,
+  options = {},
+) {
+  if (activeWorkers >= MAX_CONCURRENT_WORKERS) return Promise.resolve({ ok: false, error: 'replay-worker-capacity' });
+  activeWorkers += 1;
+  try {
+    return runReplayWorker(request, options).finally(() => { activeWorkers -= 1; });
+  } catch (error) {
+    activeWorkers -= 1;
+    throw error;
+  }
+}
+
+function runReplayWorker(
   request,
   {
     timeoutMs = 5000,

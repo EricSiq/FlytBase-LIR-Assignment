@@ -10,4 +10,4 @@ Docker tests require an accessible local daemon and an existing `node:22-alpine`
 
 The v5 pilot is a three-case, non-blind synthetic research exercise, not a training dataset. Its outputs have an unknown cross-clock bound and no independent human adjudication; pilot cases stay outside training and evaluation splits. The v5 family, lineage, clock and adjudication modules are research helpers, not release approval. The v4 derivative remains `INCONCLUSIVE` and is not approved for training.
 
-`contracts/tools.v1.json` describes interface expectations; executable scope checks and resource budgets are enforced in the controller. Read [DesignDoc.md](../DesignDoc.md), [Tasks.md](../Tasks.md), and [requirements.md](../requirements.md) for remaining requirements and gates. Never target or write into the protected reference checkout.
+`contracts/tools.v1.json` describes interface expectations; executable scope checks and resource budgets are enforced in the controller. See the [design overview](../DesignDoc.md), [requirements](../requirements.md) and [security boundaries](../SECURITY.md). Never target or write into the protected reference checkout.

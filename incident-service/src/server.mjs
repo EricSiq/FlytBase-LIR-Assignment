@@ -91,6 +91,7 @@ export function createIncidentServer(rawEnv = process.env, { videoFactory = crea
   const observationRegistry = createObservationRegistry();
   const manager = createIncidentManager(store, { defectMode: rawEnv.INCIDENT_TEST_DEFECT || null, nowMs, getDroneTelemetry: () => droneSource?.snapshot() ?? null, observePosition: (incidentId, participantId) => observationRegistry.record(incidentId, participantId) });
   let demoJoinPresets = null;
+  let demoJoinPresetsTask = null;
   let ready = false;
   let boundPort = null;
   let startup = null;
@@ -283,7 +284,10 @@ export function createIncidentServer(rawEnv = process.env, { videoFactory = crea
     }
     if (req.method === 'GET' && STATIC_UI_FILES.has(path)) {
       const asset = STATIC_UI_FILES.get(path);
-      const bytes = readFileSync(asset.path);
+      let bytes = readFileSync(asset.path);
+      if (path === '/' && enableDemoJoinPresets) {
+        bytes = Buffer.from(bytes.toString('utf8').replace('name="demo-join-presets" content="disabled"', 'name="demo-join-presets" content="enabled"'));
+      }
       res.writeHead(200, { 'content-type': asset.type, 'content-length': bytes.length, 'cache-control': 'no-store' });
       res.end(bytes);
       return;
@@ -301,10 +305,16 @@ export function createIncidentServer(rawEnv = process.env, { videoFactory = crea
         return sendJson(res, 403, { error: 'demo-request-refused' });
       }
       if (!demoJoinPresets) {
-        const created = await manager.createIncident({ title: 'Synthetic incident demo', ownerName: 'Demo coordinator' });
-        if (created.status !== 201) return sendJson(res, 503, { error: 'demo-incident-unavailable' });
-        const { incidentId, inviteToken } = created.body;
-        demoJoinPresets = ['Crew A', 'Crew B', 'Drone operator'].map((name) => ({ label: name, participantName: name, incidentId, inviteToken }));
+        // Concurrent browser tabs must share one incident, including with async storage.
+        demoJoinPresetsTask ??= (async () => {
+          const created = await manager.createIncident({ title: 'Synthetic incident demo', ownerName: 'Demo coordinator' });
+          if (created.status !== 201) return null;
+          const { incidentId, inviteToken } = created.body;
+          return ['Crew A', 'Crew B', 'Drone operator'].map((name) => ({ label: name, participantName: name, incidentId, inviteToken }));
+        })();
+        try { demoJoinPresets = await demoJoinPresetsTask; }
+        finally { demoJoinPresetsTask = null; }
+        if (!demoJoinPresets) return sendJson(res, 503, { error: 'demo-incident-unavailable' });
       }
       return sendJson(res, 200, { presets: demoJoinPresets });
     }

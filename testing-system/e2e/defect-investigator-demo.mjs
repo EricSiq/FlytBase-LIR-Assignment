@@ -201,6 +201,7 @@ try {
     console.log('\n--- Demo Cheat Sheet (keep token private) ---');
     console.log(`Investigator UI URL: ${baseUrl}`);
     console.log(`Incident ID: ${created.incidentId}`);
+    console.log(`Participant invite token (synthetic demo only): ${created.inviteToken}`);
     console.log(`Synthetic observation participant: ${observer.participantId}`);
     console.log(`Synthetic observation evidence ID: ${observerWindow.evidenceId}`);
     console.log(`Owner token (keep private; synthetic demo only): ${created.ownerToken}`);

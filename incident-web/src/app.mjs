@@ -444,7 +444,7 @@ function render() {
 }
 
 render();
-fetch('/demo/join-presets', { headers: { 'x-demo-request': '1' }, cache: 'no-store' })
+if (document.querySelector('meta[name="demo-join-presets"]')?.content === 'enabled') fetch('/demo/join-presets', { headers: { 'x-demo-request': '1' }, cache: 'no-store' })
   .then((response) => response.ok ? response.json() : null)
   .then((data) => {
     if (!Array.isArray(data?.presets) || view.joinStatus !== 'idle') return;

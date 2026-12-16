@@ -103,8 +103,12 @@ test('investigator view enforces owner auth, renders all 4 verdicts and evidence
 
     const context = await browser.newContext();
     const page = await context.newPage();
+    const presetRequests = [];
+    page.on('request', (request) => { if (new URL(request.url()).pathname === '/demo/join-presets') presetRequests.push(request.url()); });
     await page.goto(base, { waitUntil: 'domcontentloaded' });
     await page.locator('a[href="#investigator-heading"]').waitFor();
+    assert.equal(await page.locator('meta[name="demo-join-presets"]').getAttribute('content'), 'disabled');
+    assert.equal(presetRequests.length, 0, 'normal UI must not request disabled demo presets');
 
     // Participant token is denied in investigator view
     await page.fill('#investigator-incident-id', inc.incidentId);
@@ -143,8 +147,11 @@ test('investigator view enforces owner auth, renders all 4 verdicts and evidence
     assert.match(await auditPanel.innerText(), /Relay: disabled; counts unavailable/);
     assert.match(await auditPanel.innerText(), /Toy ML: process-running-unverified; consumer: unknown/);
     const replayPanel = page.locator('section[aria-labelledby="synthetic-replay-heading"]');
+    const replayPoll = page.waitForResponse((response) =>
+      response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/synthetic-replay'));
     await replayPanel.getByRole('button', { name: 'Play' }).click();
     await replayPanel.locator('[role="status"]', { hasText: 'UTC unknown' }).waitFor();
+    assert.equal((await replayPoll).status(), 200, 'playing replay must poll the worker');
     assert.match(await replayPanel.innerText(), /Generated coordinates, not a flight log/);
     assert.match(await replayPanel.innerText(), /UTC unknown/);
     assert.match(await replayPanel.innerText(), /WGS84 \(degrees\)/);

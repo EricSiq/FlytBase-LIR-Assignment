@@ -1,14 +1,16 @@
+> **Current implementation:** The integrated demo uses scoped incident APIs, owner evidence review, an uncalibrated local toy advisory, opt-in PostgreSQL/Kafka audit flow and isolated generated replay. V4 is unapproved; v5 is research-only; blind evaluation remains blocked. Historical plans and test observations below describe their recorded milestones. See [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md) for current launch and verification commands and [SECURITY.md](SECURITY.md) for limits.
+
 # Requirements and Verification Register
 
 **Status:** Initial traceability register, 15 December 2026. This is a paraphrased working index, not a replacement for the source PDFs. Implementation and verification statuses must be updated with actual evidence; no entry below is asserted to have passed.  
-**Sources:** [Product Requirements](<Assignment - Product Requirements.pdf>) (PRD), particularly §§6–11, and [Software Assignment](<FlytBase Software Assignment (2).pdf>) (SA), particularly pages 3–7. Also read [DecisionsPlanned.md](DecisionsPlanned.md), [DesignDoc.md](DesignDoc.md), and [Tasks.md](Tasks.md). The PDFs govern assignment interpretation; user-prescribed workspace restrictions also apply. Resolve conflicts explicitly.
+**Sources:** [Product Requirements](<Assignment - Product Requirements.pdf>) (PRD), particularly §§6–11, and [Software Assignment](<FlytBase Software Assignment (2).pdf>) (SA), particularly pages 3–7. Also read DecisionsPlanned.md, [DesignDoc.md](DesignDoc.md), and Tasks.md. The PDFs govern assignment interpretation; user-prescribed workspace restrictions also apply. Resolve conflicts explicitly.
 
 ## How to use this register
 
 - PRD identifiers are original. `NFR-*`, `SA-*`, and `PD-*` are local traceability IDs, not IDs assigned by FlytBase. One row can summarize several independently testable behaviors; expand into test cases when implementing.
 - Each row begins **UNVERIFIED**. Record task ID, build/configuration, test or artifact link, reviewer and result in the execution log. Use `PASS`, `FAIL`, `BLOCKED` or `INCONCLUSIVE` for executed checks; use `NOT STARTED` for unexecuted work. A partial demo does not close a complete row.
 - `Tasks.md` P0/P1 are sequencing labels, not a reclassification of assignment obligations. All three testing levels and PRD §§7–8 remain in scope. An incomplete item must be disclosed in the final submission.
-- Source references use PDF page numbers; recheck the underlying text and all §6 scenarios during Phase 0. For ambiguity, record interpretation and reviewer in [AIdecisions.md](AIdecisions.md), without claiming that an interpretation changes the original requirement.
+- Source references use PDF page numbers; recheck the underlying text and all §6 scenarios during Phase 0. For ambiguity, record interpretation and reviewer in AIdecisions.md, without claiming that an interpretation changes the original requirement.
 
 ## Product functional requirements
 

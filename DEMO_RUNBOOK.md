@@ -18,7 +18,7 @@ The audit panel also reports published events still awaiting this consumer and t
 
 The audit panel lists up to 20 recently consumed redacted events and their locally generated W3C trace context. The same context is carried from the request into the outbox and Kafka audit record. OpenTelemetry request, persistence, relay and consumer spans are exported only to a bounded in-memory buffer; no external collector or durable span export is configured. Neither the trace context nor these spans establish independently authenticated provenance.
 
-The PostgreSQL adapter is an opt-in single-process demo bridge, not a multi-user design: it synchronously rewrites the state snapshot on mutations. Multi-user deployment requires asynchronous pooled queries and transactional domain records. A version-checked `incident-service` postinstall patch fixes a KafkaJS 2.2.4 empty-queue negative timer; warnings are not suppressed. Run `npm --prefix incident-service ci` with lifecycle scripts enabled (or `npm --prefix incident-service run postinstall` after an install with scripts disabled). The patch intentionally fails on unexpected dependency source or versions and must be reviewed when upgrading KafkaJS. The relay has a database idle-transaction timeout. Invalid or unrecognized broker messages are quarantined with a digest and transport metadata, then their offsets may advance; raw bytes are not retained for replay. At 1,000 quarantine records the consumer stops rather than silently discard evidence. Production retention, a replayable DLQ and complete observability remain open.
+The default PostgreSQL demo adapter synchronously rewrites snapshots. The opt-in --async-store path uses pooled transactional domain records and a single-manager lease. Neither mode is approved for multi-user production deployment. A version-checked `incident-service` postinstall patch fixes a KafkaJS 2.2.4 empty-queue negative timer; warnings are not suppressed. Run `npm --prefix incident-service ci` with lifecycle scripts enabled (or `npm --prefix incident-service run postinstall` after an install with scripts disabled). The patch intentionally fails on unexpected dependency source or versions and must be reviewed when upgrading KafkaJS. The relay has a database idle-transaction timeout. Invalid or unrecognized broker messages are quarantined with a digest and transport metadata, then their offsets may advance; raw bytes are not retained for replay. At 1,000 quarantine records the consumer stops rather than silently discard evidence. Production retention, a replayable DLQ and complete observability remain open.
 
 ## Prerequisites
 
@@ -132,4 +132,31 @@ To make a new paid or free-quota API call after confirming applicable account te
 
 ### Single-server presentation
 
-Run `node testing-system/e2e/compose-demo.mjs --async-store --serve --with-drones` to enable synthetic participant drone telemetry and prerecorded synthetic video alongside investigator tools. FFmpeg must be available on PATH for video generation. The terminal prints a private cheat sheet with the incident, owner token, participant and receipt evidence ID. Keep the token out of recordings and URLs. Stop with Ctrl+C to clean up the demo resources.
+Run `node testing-system/e2e/compose-demo.mjs --async-store --serve --with-drones` to enable synthetic participant drone telemetry and prerecorded synthetic video alongside investigator tools. FFmpeg must be available on PATH for video generation. The terminal prints a private cheat sheet with the incident, participant invite token, owner token, participant and receipt evidence ID. Use the invite token to join the same incident in the participant form. Keep tokens out of recordings and URLs. Stop with Ctrl+C to clean up the demo resources. The lightweight `defect-investigator-demo.mjs --serve` uses JSON storage and reports streaming as disabled.
+
+### Full local verification
+
+Install service and generator dependencies with lifecycle scripts enabled, install the Python schema dependency, and build the replay image before testing.
+
+```powershell
+npm --prefix incident-service ci
+npm --prefix generator ci
+npm --prefix generator/runtime ci
+npx --prefix generator playwright install chromium
+python -m pip install -r shared-contracts/tests/requirements.txt
+docker build -f foundation/Dockerfile.replay-worker -t lir-replay-worker:local foundation
+npm --prefix shared-contracts test
+npm --prefix incident-service test
+npm --prefix incident-web test
+npm --prefix testing-system test
+npm --prefix generator test
+python -B -m unittest discover -s foundation/tests -v
+Push-Location ml-engine
+python -B -m unittest discover -s tests -v
+Pop-Location
+node --test --test-concurrency=1 infrastructure/tests/*.test.mjs
+node testing-system/e2e/defect-investigator-demo.mjs
+node testing-system/e2e/compose-demo.mjs --async-store --with-drones
+```
+
+Docker must be running for the replay and infrastructure checks. Review skips and failures before presenting the result.

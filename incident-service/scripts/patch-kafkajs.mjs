@@ -5,10 +5,9 @@ import { fileURLToPath } from 'node:url';
 
 const packagePath = fileURLToPath(new URL('../node_modules/kafkajs/package.json', import.meta.url));
 const queuePath = fileURLToPath(new URL('../node_modules/kafkajs/src/network/requestQueue/index.js', import.meta.url));
-const original = `    if (!this.throttleCheckTimeoutId) {
-      if (this.pending.length > 0) {`;
-const fixed = `    if (!this.throttleCheckTimeoutId && this.pending.length > 0) {
-      if (this.pending.length > 0) {`;
+// Match a single line so checkout line endings do not affect npm install.
+const original = '    if (!this.throttleCheckTimeoutId) {';
+const fixed = '    if (!this.throttleCheckTimeoutId && this.pending.length > 0) {';
 const version = JSON.parse(readFileSync(packagePath, 'utf8')).version;
 if (version !== '2.2.4') throw new Error(`unsupported-kafkajs-patch-version: ${version}`);
 const contents = readFileSync(queuePath, 'utf8');
