@@ -36,7 +36,12 @@ export function buildAdjudicationPacket({ projectionResult, correlatedEvidence, 
   if (!Object.entries(projection).every(([key, value]) => PROJECTION_KEYS.has(key) && (key === 'records' || primitive(value)))
     || !Array.isArray(projection.records) || projection.records.some((record) => !record || typeof record !== 'object'
       || Array.isArray(record) || !Object.entries(record).every(([key, value]) => RECORD_KEYS.has(key) && primitive(value)))
-    || ['missingObservations', 'duplicateEvents', 'outOfOrderEvents', 'incompleteObservations'].some((key) => !Array.isArray(correlatedEvidence[key]))) {
+    || ['missingObservations', 'duplicateEvents', 'outOfOrderEvents', 'incompleteObservations'].some((key) => !Array.isArray(correlatedEvidence[key]))
+    || !['unknown', 'reported-bounded'].includes(correlatedEvidence.timingStatus)
+    || !['unknown', 'expected-participants-specified'].includes(correlatedEvidence.browserCoverageStatus)
+    || typeof correlatedEvidence.clockMethod !== 'string'
+    || !(correlatedEvidence.clockUncertaintyMs === null || (Number.isFinite(correlatedEvidence.clockUncertaintyMs) && correlatedEvidence.clockUncertaintyMs >= 0))
+    || !Number.isSafeInteger(correlatedEvidence.correlatedCount) || correlatedEvidence.correlatedCount < 0) {
     return { ok: false, error: 'invalid-reviewer-input' };
   }
 
@@ -48,6 +53,7 @@ export function buildAdjudicationPacket({ projectionResult, correlatedEvidence, 
     projection: projectionResult.projection,
     correlatedSummary: {
       timingStatus: correlatedEvidence.timingStatus,
+      browserCoverageStatus: correlatedEvidence.browserCoverageStatus,
       clockMethod: correlatedEvidence.clockMethod,
       clockUncertaintyMs: correlatedEvidence.clockUncertaintyMs,
       correlatedCount: correlatedEvidence.correlatedCount,
@@ -82,7 +88,7 @@ export function adjudicateDisagreement(reviews = [], { evidenceComplete = false,
   if (!Array.isArray(reviews) || reviews.length < 2) {
     return { label: 'unknown', unknownReason: 'insufficient-independent-reviews' };
   }
-  if (!evidenceComplete || !Array.isArray(observedEvidenceRefs) || observedEvidenceRefs.length === 0) {
+  if (evidenceComplete !== true || !Array.isArray(observedEvidenceRefs) || observedEvidenceRefs.length === 0) {
     return { label: 'unknown', unknownReason: 'missing-or-unverified-evidence' };
   }
   if (reviews.some((r) => !validateTriageLabelV1(r).ok || r.reviewStatus !== 'independent-human')

@@ -1,4 +1,4 @@
-import { runModelDirectedLoop } from './investigation-workflow.mjs';
+import { runModelDirectedLoop } from './model-directed-loop.mjs';
 
 // This process receives only the scoped initial request and brokered responses.
 // Node permissions are defense in depth, not an OS-enforced security sandbox.

@@ -935,3 +935,157 @@ Verification: testing-system `npm test` passed 116/116 with Docker access; share
   - `cd generator; npm test` → exit `0`, **54/54 passed** (`25117.41 ms`).
   - `cd testing-system; npm test` → exit `0`, **117/117 passed** (`21810.71 ms`, Docker daemon active).
 - **Open Gates:** `T5.3`/`T5.5` blind boundary (`BLOCKED` pending independent review of deployed boundary + residual side channels), `v4` training/release (`INCONCLUSIVE`), `v5` (`unreviewed-research-only`, `clockBound: unknown`), Model Owner & Independent Reviewers (`UNASSIGNED`). Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+
+---
+
+### Actual Docker Worker Integration, Clock Protocol & Campaign Split Plan (2026-12-16)
+- **Actual Investigator Worker in Docker:**
+  - Extracted pure `runModelDirectedLoop()` into `testing-system/src/model-directed-loop.mjs` (re-exported by `investigation-workflow.mjs` and imported by `brokered-investigator-worker.mjs`), removing oracle/controller/adapter dependencies from the worker's transitive imports.
+  - Added `runActualDockerWorkerIntegration()` in `testing-system/src/docker-brokered-investigation.mjs`, mounting ONLY the 6 minimal pure files (`brokered-investigator-worker.mjs`, `model-directed-loop.mjs`, `artifact-store.mjs`, `blind-boundary.mjs`, `review-projection.mjs`, `validate.mjs`) read-only at `/app:ro` inside `node:22-alpine` (`--pull=never --user 10001:10001 --read-only --cap-drop=ALL --network=none`), bridging NDJSON <-> Node IPC to execute the actual `brokered-investigator-worker.mjs` + `runModelDirectedLoop()`, and cleaning up both container (`docker rm -f`) and staging temp directory.
+  - **What is proven vs. substituted:** Proves actual `brokered-investigator-worker.mjs` + `runModelDirectedLoop()` execution, scoped `createScopedController()` tool traffic, `unverified-evidence-references` rejection (`INCONCLUSIVE`), and `AbortSignal` cancellation/cleanup inside a hardened container without workspace mounts. Substituted: mocked local `runner` (no hosted model calls) and host-side `ACTUAL_WORKER_IPC_BRIDGE` inside container. `T5.3`/`T5.5` remain **BLOCKED** pending independent review.
+- **Clock Protocol & Campaign Allocation Plan:**
+  - Added `testing-system/src/v5-clock-protocol.mjs` (`evaluateClockMeasurement`): distinguishes `reported-bounded` (caller-supplied, `ageSensitiveLabelsAllowed: false`) from `unknown` (`boundMs: null`) on missing/invalid RTT samples, non-positive intervals, or invalid clock domains.
+  - Updated `V5_CAMPAIGN_SPEC.md` with a **proposed** (not yet authorized/frozen) family-to-split allocation (`50001..50099`, `51001..51099`, `52001..52099`), permanent exclusion of `pilot-only-not-train-validation-or-test`, and an explicit viability gap noting that 4 families alone cannot provide healthy controls in `validation` and `held-out-test` under strict family-disjoint splitting.
+- **Verified Suites (0 failures, 0 skips):**
+  - `cd testing-system; node --test tests/docker-brokered-investigation.test.mjs tests/v5-correlation-and-adjudication.test.mjs` → exit `0`, **10/10 passed** (`5076.97 ms`).
+  - `cd shared-contracts; npm test` → exit `0`, **19/19 passed** (`134.48 ms`).
+  - `cd generator; npm test` → exit `0`, **54/54 passed** (`24211.14 ms`).
+  - `cd testing-system; npm test` → exit `0`, **119/119 passed** (`19863.54 ms`, Docker daemon active).
+- **Remaining Gates:** `T5.3`/`T5.5` (`BLOCKED`), `v4` training/release (`INCONCLUSIVE`), `v5` (`unreviewed-research-only`, `clockBound: unknown`), Data Owner = user, Model Owner = UNASSIGNED, Independent Reviewers = UNASSIGNED. Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+
+### Audit of v5 campaign and review continuation
+
+Corrected Docker negative-path tests to assert broker observations outside the mocked runner, where thrown assertions could otherwise be converted to an inconclusive result. Review packets now expose expected-browser-coverage status and validate summary field types; adjudication requires `evidenceComplete === true`. Clarified that reported clock bounds and zero missing counts do not establish measured bounds or completeness; documented independent checks and both release approvals. Clarified family-level split exclusivity, unassigned campaign allocations, and the distinction between blocked blind evaluation and an authorized non-blind pilot. The Docker fixture still substitutes an embedded worker, and independent boundary review remains blocked. Verification: focused Docker and v5 tests 8/8; testing-system suite 117/117 with Docker, no skips. No campaign or pilot rerun, no hosted model calls.
+
+### Audit of actual-worker and clock continuation
+
+Corrected the clock protocol: half the maximum RTT is not a cross-clock offset or drift bound. RTT-only inputs now produce unknown/null; a finite nonnegative supplied bound remains explicitly reported and unverified and cannot authorize age-sensitive labels. Added regressions and clarified the campaign specification. The actual-worker integration now drains and bounds stderr, attempts named-container removal on successful termination as well as timeout/cancellation, bounds cleanup, and cleans partial staging failures. The fixture runs the worker and loop but uses a host bridge, mocked runner, and a read-only mount of staged files; it is not proof of a deployed blind boundary. Focused tests passed 10/10, testing-system 119/119 with Docker, shared-contracts 19/19. No pilot or campaign rerun or hosted model calls. T5.3/T5.5 remain BLOCKED, v4 remains unapproved, and reported clock bounds require independent review.
+
+---
+
+### Actual-Worker Adversarial Hardening, Cross-Clock Protocol & Review Checklists (2026-12-16)
+- **Actual-Worker Adversarial Tests & Observable Cleanup:**
+  - `testing-system/src/docker-brokered-investigation.mjs`: `runActualDockerWorkerIntegration()` now reports `{ cleanup: { containerRemoved, stagingRemoved }, cleanupFailure? }` without exposing raw OS error details, and only removes the `lir-act-*` container and `lir-worker-stage-*` temp directory created by that invocation.
+  - Inside container (`/app:ro`, `--pull=never --user 10001:10001 --read-only --cap-drop=ALL --network=none`): executes `brokered-investigator-worker.mjs`, `model-directed-loop.mjs`, `artifact-store.mjs`, `blind-boundary.mjs`, `review-projection.mjs`, and `validate.mjs` via `ACTUAL_WORKER_IPC_BRIDGE`; host-side `createScopedController()` and mocked `runner` remain host-side/mocked.
+  - `testing-system/tests/docker-brokered-investigation.test.mjs`: Added adversarial actual-worker tests for direct/encoded canaries (`canary-leakage-detected`, `tool-output-canary-detected`), cross-run/cross-incident denial (`run-scope-denied`), disallowed tool (`tool-not-permitted-for-model`), oversized message (`host-message-exceeds-limit`), timeout (`investigator-timeout`), and observable cleanup failure (`cleanupFailure: 'staging-cleanup-failed'`).
+- **Cross-Clock Measurement Protocol (`testing-system/src/v5-clock-protocol.mjs`):**
+  - Added explicit failure conditions for `clock-step-detected`, `asymmetric-delay-unbounded`, `excessive-or-invalid-drift` (`reportedDriftPpm`), and `incomplete-interval-coverage` (`coveredIntervalMs < intervalMs`), in addition to RTT-only rejection (`missing-or-invalid-reported-bound`). `ageSensitiveLabelsAllowed` remains `false`.
+- **Proposed Campaign & Review Checklists:**
+  - `V5_CAMPAIGN_SPEC.md`: Updated proposed (unapproved/unexecuted) split table with dedicated healthy control families (`healthy-stale-reconnect-control-v1`, `healthy-position-reconnect-control-v1`) in `validation`/`held-out-test`, explicitly noting those two control families are not yet implemented.
+  - `V5_HUMAN_REVIEW_PACKAGE.md`: Separated Independent Security Review (`T5.3`/`T5.5`), Lineage & Clock Review (`INCONCLUSIVE`), and Release Approval (`T7.3`) checklists; Data Owner = user, Model Owner = UNASSIGNED, Independent Reviewers = UNASSIGNED.
+- **Verified Suites (0 failures, 0 skips):**
+  - `cd testing-system; node --test tests/docker-brokered-investigation.test.mjs tests/v5-correlation-and-adjudication.test.mjs` → exit `0`, **11/11 passed** (`8469.93 ms`).
+  - `cd shared-contracts; npm test` → exit `0`, **19/19 passed** (`86.90 ms`).
+  - `cd generator; npm test` → exit `0`, **54/54 passed** (`23905.71 ms`).
+  - `cd testing-system; npm test` → exit `0`, **120/120 passed** (`19967.15 ms`, Docker daemon active).
+- **Remaining Gates:** `T5.3`/`T5.5` (`BLOCKED`), `v4` (`INCONCLUSIVE`), `v5` (`unreviewed-research-only`, `clockBound: unknown`), Model Owner & Independent Reviewers (`UNASSIGNED`). Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+
+### Audit of actual-worker cleanup and clock continuation
+
+The prior clock helper substituted the requested interval for absent coverage and defaulted missing drift and fault observations to reassuring values. It now requires explicit coverage, drift and no-fault assertions before returning a caller-reported bound; missing observations remain unknown and no assertion is independently verified. Container cleanup now handles thrown hooks, attempts removal for all exit paths, and checks daemon-reported absence when Docker may have already auto-removed the container. Corrected campaign wording: a proposed control family does not guarantee human labels and implementation of fixtures is not itself an approval gate. Focused Docker and v5 tests passed 11/11; testing-system npm test passed 120/120 with Docker and no skips. No pilot, campaign, hosted call, or model training was run. T5.3/T5.5 remain BLOCKED, v4 unapproved, and v5 unreviewed research only.
+
+---
+
+### V5 Healthy-Control Fixtures, Cleanup Audit & Clock Edge-Case Hardening (2026-12-16)
+- **Research-Only Healthy-Control Family Fixtures & Split Exclusivity:**
+  - `testing-system/src/v5-family-fixtures.mjs`: Added unapproved, unfrozen research-fixture definitions (`V5_RESEARCH_FAMILY_FIXTURES`, `fixtureStatus: 'research-fixture-unapproved'`, `inferHumanLabelFromFamilyName: false`) for `healthy-stale-reconnect-control-v1` (validation) and `healthy-position-reconnect-control-v1` (held-out-test) alongside existing families; added `evaluateHealthyControlFixture()` (returning `INCONCLUSIVE` on missing/conflicting evidence or unreviewed age-sensitive clock claims, never inferring human labels) and `validateProposedV5Allocation()` (verifying family/seed split exclusivity, `pilot-only-not-train-validation-or-test` exclusion, and lineage `codeHash`/split checks while keeping `campaignApproved: false`, `campaignFrozen: false`).
+  - `testing-system/tests/v5-family-fixtures.test.mjs`: Added 3 offline tests covering healthy-control expectations, missing/conflicting evidence (`INCONCLUSIVE`), defect behavior (`FAIL`), split/seed exclusivity, pilot exclusion, and lineage checks.
+- **Actual-Worker Cleanup Audit:**
+  - `testing-system/src/docker-brokered-investigation.mjs`: Extracted `cleanupActualWorkerResources()` reporting `cleanup: { containerRemoved, containerStatus, stagingRemoved }` and simultaneous `cleanupFailure: 'container-and-staging-cleanup-failed'`, verifying staging directory absence (`!existsSync(stageDir)`) and distinguishing `already-removed` races from `uncertain-daemon-error` without removing resources belonging to other invocations.
+  - `testing-system/tests/docker-brokered-investigation.test.mjs`: Added controlled fixture test for `--rm` race, daemon error, simultaneous failure, and preservation of unrelated invocation directories/containers.
+- **Clock Protocol & Checklists:**
+  - `testing-system/src/v5-clock-protocol.mjs` & `testing-system/tests/v5-correlation-and-adjudication.test.mjs`: Tightened `clockStepDetected`/`asymmetricDelayDetected` boolean checks (`=== true` vs `!== false`) so non-boolean values return `missing-clock-fault-observation`, and verified caller assertions (`verified: true`, `ageSensitiveLabelsAllowed: true`) are ignored (`ageSensitiveLabelsAllowed: false`).
+  - Updated `V5_CAMPAIGN_SPEC.md` and `V5_HUMAN_REVIEW_PACKAGE.md`: recorded User as synthetic-pilot Data Owner, Model Owner = `UNASSIGNED`, Independent Reviewers (2) = `UNASSIGNED`, and updated security/lineage/clock/release checklists.
+- **Verified Commands & Outcomes (0 failures, 0 skips):**
+  - `cd testing-system; node --test tests/v5-family-fixtures.test.mjs tests/docker-brokered-investigation.test.mjs tests/v5-correlation-and-adjudication.test.mjs` → exit `0`, **15/15 passed** (`8203.48 ms`).
+  - `cd shared-contracts; npm test` → exit `0`, **19/19 passed** (`147.37 ms`).
+  - `cd generator; npm test` → exit `0`, **54/54 passed** (`24376.38 ms`).
+  - `cd testing-system; npm test` → exit `0`, **124/124 passed** (`19976.35 ms`, Docker daemon active).
+- **Limitations & Remaining Gates:** No pilot/campaign executed, no hosted model calls, no `v4` training, no dataset release, no P3 start. `T5.3`/`T5.5` blind boundary remains `BLOCKED`; `v4` remains `INCONCLUSIVE`; `v5` remains `unreviewed-research-only`; Model Owner and Independent Reviewers remain `UNASSIGNED`. Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+
+---
+
+### V5 Structured Fixture Correlation, Manifest Digest & Cleanup Ownership (2026-12-16)
+- **Structured Healthy-Control Fixtures & Synthetic Manifest Verification:**
+  - `testing-system/src/v5-family-fixtures.mjs`: Connected `evaluateHealthyControlFixture()` to `correlateSourceServiceBrowserEvidence()` (`eventId` correlation across `source`, `service`, and `browser` while keeping `sourceAttemptId`, `incidentId`, and `participantAliasId` sequence scopes separate and returning `INCONCLUSIVE` on ambiguous scopes, mismatched `eventId`s, missing expected participants, duplicates, out-of-order events, malformed booleans, unreviewed age-sensitive clock claims, incomplete catch-up, or contradictory position evidence). Explicitly tags `provenanceAndScopeAssertions` as caller-supplied and never infers human labels. Added `verifyV5SyntheticManifest()` to verify exact family/seed/split membership, pilot exclusion, and actual SHA-256 fixture digests (`provenanceStatus: 'unauthenticated-local-hashes-only'`, `datasetApproved: false`).
+  - `testing-system/tests/v5-family-fixtures.test.mjs`: Verified all negative/ambiguous/contradictory cases, distinct sequence scopes, SHA-256 digest checks, missing bytes, and wrong-split rejection.
+- **Invocation-Scoped Cleanup Ownership:**
+  - `testing-system/src/docker-brokered-investigation.mjs`: Added per-invocation `invocationId` (`--label lir.invocation=<id>` on container and `.lir-invocation` token inside `stageDir`) and updated `cleanupActualWorkerResources()` to verify ownership before removing containers or staging directories (`ownership-mismatch` leaves unrelated matching-name resources untouched).
+  - `testing-system/tests/docker-brokered-investigation.test.mjs`: Added tests for unrelated matching-name resources, `--rm` auto-removal races, Docker daemon errors, simultaneous container+staging failures, and concurrent `runActualDockerWorkerIntegration()` runs.
+- **Documentation Updates:** Updated [V5_CAMPAIGN_SPEC.md](V5_CAMPAIGN_SPEC.md) and [V5_HUMAN_REVIEW_PACKAGE.md](V5_HUMAN_REVIEW_PACKAGE.md) with what tests establish and what still requires independent review (`Model Owner` and two `Independent Reviewers` remain `UNASSIGNED`; User = synthetic-pilot `Data Owner`; `T5.3`/`T5.5` remain `BLOCKED`).
+- **Verified Commands & Outcomes (0 failures, 0 skips):**
+  - `cd testing-system; node --test tests/v5-family-fixtures.test.mjs tests/docker-brokered-investigation.test.mjs tests/v5-correlation-and-adjudication.test.mjs` → exit `0`, **15/15 passed** (`9895.42 ms`).
+  - `cd shared-contracts; npm test` → exit `0`, **19/19 passed** (`107.21 ms`).
+  - `cd generator; npm test` → exit `0`, **54/54 passed** (`23940.22 ms`).
+  - `cd testing-system; npm test` → exit `0`, **124/124 passed** (`19998.62 ms`, Docker daemon active).
+- **Limitations & Remaining Gates:** No pilot/campaign executed, no hosted model calls, no `v4` training, no dataset release, no P3 start. `T5.3`/`T5.5` remain `BLOCKED`; `v4` remains `INCONCLUSIVE`; `v5` remains `unreviewed-research-only`; Model Owner and Independent Reviewers remain `UNASSIGNED`. Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+
+---
+
+### V5 Manifest Binding, Sequence-Ordered Correlation & Immutable Container-ID Cleanup (2026-12-16)
+- **Synthetic Manifest Contract (`testing-system/src/v5-family-fixtures.mjs`, `testing-system/tests/v5-family-fixtures.test.mjs`):**
+  - `validateProposedV5Allocation()` and `verifyV5SyntheticManifest()` bind each planned `(split, scenarioFamily, seed)` entry 1-to-1 to its `lineageRecord` (`runId`, `codeHash`, `artifactPaths`) and `artifacts` (`runId`, `path`, `sha256`), rejecting missing lineage, duplicate planned/run records, unreferenced artifacts, cross-run artifact sharing, missing artifact bytes, and tampered digests, while keeping pilot-only runs excluded. Local SHA-256 hashes report `provenanceStatus: 'unauthenticated-local-integrity-only'` and `datasetApproved: false`.
+  - Updated `evaluateHealthyControlFixture()` and `correlateSourceServiceBrowserEvidence()` (`testing-system/src/v5-evidence-correlation.mjs`) to index `browsersByEventId` and `rawByParticipant` in a single pass and select latest events by `sourceSeq` / `observedSeq` rather than array order; age-sensitive claims remain `INCONCLUSIVE` regardless of caller-provided status.
+- **Invocation-Scoped Docker Cleanup (`testing-system/src/docker-brokered-investigation.mjs`, `testing-system/tests/docker-brokered-investigation.test.mjs`):**
+  - Added `--cidfile` capture of immutable 64-char container IDs, `lstatSync` symlink/regular-file checks on `stageDir` and `.lir-invocation`, and `expectedContainerId` verification against `{{.Id}} {{index .Config.Labels "lir.invocation"}}` before `docker rm -f <id>`. Documented residual TOCTOU race between `inspect` and `rm -f` (or before `--cidfile` flush) and non-authenticated nature of local labels/tokens in [V5_CAMPAIGN_SPEC.md](V5_CAMPAIGN_SPEC.md) and [V5_HUMAN_REVIEW_PACKAGE.md](V5_HUMAN_REVIEW_PACKAGE.md).
+- **Verified Commands & Outcomes (0 failures, 0 skips):**
+  - `cd testing-system; node --test tests/v5-family-fixtures.test.mjs tests/docker-brokered-investigation.test.mjs tests/v5-correlation-and-adjudication.test.mjs` → exit `0`, **16/16 passed** (`10783.61 ms`).
+  - `cd shared-contracts; npm test` → exit `0`, **19/19 passed** (`203.01 ms`).
+  - `cd generator; npm test` → exit `0`, **54/54 passed** (`28386.49 ms`).
+  - `cd testing-system; npm test` → exit `0`, **125/125 passed** (`23318.00 ms`, Docker daemon active).
+- **Limitations & Remaining Gates:** No pilot/campaign executed, no hosted model calls, no `v4` training, no dataset release, no P3 start. `T5.3`/`T5.5` remain `BLOCKED`; `v4` remains `INCONCLUSIVE`; `v5` remains `unreviewed-research-only`; User = synthetic-pilot Data Owner; Model Owner and two Independent Reviewers remain `UNASSIGNED`. Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+
+### Audit of v5 family fixtures and cleanup continuation
+
+Healthy-control checks now require explicit participant coverage, correlation and shared sequence-scope assertions, reject malformed booleans and unsafe sequence numbers, reject unsupported age-sensitive claims, and keep incomplete catch-up or contradictory position evidence inconclusive. These assertions are not independently validated. Allocation validation rejects empty splits, pilot run IDs in dataset splits, mismatched family/seed pairs and non-SHA-256-shaped hashes; it does not authenticate hashes or establish complete lineage. Cleanup rejects paths outside the temporary staging naming pattern and container names outside the generated pattern; this is not authentication of ownership. Focused tests passed 16/16, testing-system passed 125/125 with Docker; the final marker catch-up regression passed in a subsequent 4/4 focused fixture run. No campaign/pilot, training or hosted model calls. T5.3/T5.5 remain BLOCKED.
+
+### Audit of structured v5 evidence, manifest and ownership continuation
+
+Restored fail-closed allocation checks for nonempty splits, exact family/seed pairs, SHA-256-shaped code hashes and pilot IDs; manifest verification counts only matched hashes and rejects duplicate paths and malformed bytes. These local checks do not bind every artifact to lineage or authenticate provenance. Healthy-control evaluation rejects caller-claimed reviewed clocks for age-sensitive decisions, requires position counters to declare a common scope, and requires each participant's latest correlated event to be post-reconnect; provenance and scope remain caller assertions. Docker cleanup now removes the inspected immutable container ID after ownership-label verification; staging token/label controls are not an independently verified security boundary. Testing-system suite passed 125/125 with Docker; final focused Docker and fixture tests passed 10/10. No pilot/campaign or hosted model calls. T5.3/T5.5 remain BLOCKED.
+
+### Review of v5 audit findings
+
+Removed the container-removal hook that bypassed invocation-label verification; cleanup uses inspected immutable IDs and reports daemon/auto-removal uncertainty. Cleanup still synchronously interacts with the Docker daemon and is not proof of an isolation boundary. Workspace updates during review had already grouped evidence and selected maximum sequences; added fail-closed checks for ties, retained out-of-order detection, and tightened approval flags to explicit booleans. Removed duplicate clock coverage validation while preserving the original ordering of error reasons. Added regression coverage. A full-suite run initially exposed a short participant ID randomly matching an opaque alias in the Docker projection fixture; replaced the test identity and reran: testing-system 125/125, zero skipped, with Docker. Focused v5 and Docker tests passed 16/16. No campaign, pilot, hosted model call or training run. T5.3/T5.5 remain BLOCKED.
+
+### Audit of v5 manifest binding and CID cleanup
+
+Rejected multiple lineage records for one planned tuple, duplicate lineage artifact paths, unsafe artifact paths and supplied bytes absent from the artifact list. Restricted CID-file unlinking to the invocation's expected temporary filename and rejected malformed expected container IDs. The CID path/label/token checks remain local controls with residual races, not authenticated provenance or independent isolation. Focused tests passed 16/16 and testing-system npm test passed 125/125 with Docker, no skips. No campaign, pilot, model training, hosted model calls or human adjudication. T5.3/T5.5 remain BLOCKED; v4 remains unapproved.
+
+---
+
+### V5 Manifest Edge Cases, Sequence Scopes, CID/TOCTOU Hardening & Review Packet (2026-12-16)
+- **Manifest Contract & Evidence Correlation (`testing-system/src/v5-family-fixtures.mjs`, `testing-system/tests/v5-family-fixtures.test.mjs`):**
+  - Added array guards for `manifest` and `fixtureContentsByPath`, plus case-insensitive `path-alias-collision` rejection in `verifyV5SyntheticManifest()`.
+  - Added regression tests covering path traversal (`../`, `./`, `/`, `\`), case-alias collisions, malformed digests, duplicate run IDs, partial/array manifests, tied `observedSeq`, missing `reconnectObserved`, mixed `incidentId` service scopes, and identical `observedSeq` across distinct `participantAliasId` scopes. Local SHA-256 verification reports `provenanceStatus: 'unauthenticated-local-integrity-only'` and `datasetApproved: false`.
+- **Docker Cleanup & CID/Symlink Hardening (`testing-system/src/docker-brokered-investigation.mjs`, `testing-system/tests/docker-brokered-investigation.test.mjs`):**
+  - Added `!lstatSync(cidFile).isSymbolicLink() && lstatSync(cidFile).isFile()` guard when reading `--cidfile`, and `id=<expectedContainerId>` filtering on `ps -a` during `--rm` race checks so container-name reuse by another invocation does not misclassify an already-removed container.
+  - Added regression test for non-regular `.lir-invocation` (directory) rejection (`ownership-mismatch`) and `id=`-filtered `--rm` race verification.
+- **Independent-Review Packet (`V5_HUMAN_REVIEW_PACKAGE.md`):**
+  - Documented required access boundaries for `Data Owner` (User, synthetic pilot), `Model Owner` (`UNASSIGNED`), and two `Independent Reviewers` (`UNASSIGNED`), an explicit table of caller assertions vs. independent evidence needed, and residual TOCTOU windows in Docker cleanup.
+- **Verified Commands & Outcomes (0 failures, 0 skips):**
+  - `cd testing-system; node --test tests/v5-family-fixtures.test.mjs tests/docker-brokered-investigation.test.mjs tests/v5-correlation-and-adjudication.test.mjs` → exit `0`, **18/18 passed** (`10290.05 ms`).
+  - `cd shared-contracts; npm test` → exit `0`, **19/19 passed** (`96.09 ms`).
+  - `cd generator; npm test` → exit `0`, **54/54 passed** (`24576.16 ms`).
+  - `cd testing-system; npm test` → exit `0`, **127/127 passed** (`21645.96 ms`, Docker daemon active).
+- **Limitations & Remaining Gates:** No pilot or campaign executed, no hosted model calls, no `v4` training, no dataset release, no P3 start. `T5.3`/`T5.5` blind evaluation remains `BLOCKED`; `v4` remains `INCONCLUSIVE`; `v5` remains `unreviewed-research-only`; `Model Owner` and two `Independent Reviewers` remain `UNASSIGNED`. Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+
+---
+
+### V5 Versioned Schemas, Correlated Evidence Contract, Rename/CID Cleanup & Review Packet (2026-12-16)
+- **Versioned Schemas & Validators:**
+  - Added `testing-system/contracts/v5-synthetic-manifest.v1.schema.json` and `validateV5SyntheticManifestSchema()` (`testing-system/src/v5-family-fixtures.mjs`), enforcing closed `schemaVersion: 1` manifest shape and reconciling Windows reserved device names (`CON`) and trailing-dot path aliases in `verifyV5SyntheticManifest()` (`provenanceStatus: 'unauthenticated-local-integrity-only'`, `datasetApproved: false`).
+  - Added `testing-system/contracts/v5-correlated-evidence.v1.schema.json` and `validateV5CorrelatedEvidence()` (`testing-system/src/v5-evidence-correlation.mjs`), marking `provenanceStatus: 'caller-asserted-unverified'` and `ageSensitiveLabelsAllowed: false`.
+- **Docker Cleanup & CID/Rename Audit (`testing-system/src/docker-brokered-investigation.mjs`, `testing-system/tests/docker-brokered-investigation.test.mjs`):**
+  - Updated `cleanupActualWorkerResources()` `finally` block to `lstatSync(cidFile)` before `unlinkSync(cidFile)` so symlinks/regular files are unlinked safely and directory substitutions are not unlinked; added regression tests for container rename (immutable-ID removal) and CID-file directory substitution.
+- **Independent-Review Package (`V5_HUMAN_REVIEW_PACKAGE.md`):**
+  - Linked `v5-synthetic-manifest.v1.schema.json` and `v5-correlated-evidence.v1.schema.json` and documented container rename and CID-file substitution TOCTOU windows. `Data Owner`: User (synthetic pilot); `Model Owner` and two `Independent Reviewers`: `UNASSIGNED`; `T5.3`/`T5.5`: `BLOCKED`.
+- **Verified Commands & Outcomes (0 failures, 0 skips):**
+  - `cd testing-system; node --test tests/v5-family-fixtures.test.mjs tests/docker-brokered-investigation.test.mjs tests/v5-correlation-and-adjudication.test.mjs` → exit `0`, **19/19 passed** (`10187.18 ms`).
+  - `cd shared-contracts; npm test` → exit `0`, **19/19 passed** (`84.23 ms`).
+  - `cd generator; npm test` → exit `0`, **54/54 passed** (`23681.35 ms`).
+  - `cd testing-system; npm test` → exit `0`, **128/128 passed** (`19865.03 ms`, Docker daemon active).
+- **Limitations & Remaining Gates:** No pilot/campaign run, no hosted model calls, no `v4` training, no dataset release, no P3 start. `T5.3`/`T5.5` remain `BLOCKED`; `v4` remains `INCONCLUSIVE`; `v5` remains `unreviewed-research-only`. Protected `flytbase-ahc-swe-qa-hackathon/`, `campaign-42`, `v3`/`v4`, and ports `4000`/`4010` were untouched.
+
+### Audit of manifest path aliases and Docker cleanup continuation
+
+Docker cleanup now checks the immutable container ID after failed removal rather than relying on a possibly reassigned name. Manifest validation rejects Windows trailing-dot aliases and reserved device names, checks optional planned run IDs against lineage, and prevents a recorded pilot run ID from also appearing in a release split. The first focused run caught a temporary pair-key initialization error introduced in this audit; it was fixed and rerun successfully. Focused tests 18/18; testing-system 127/127 with Docker, zero skips. Local hashes and tokens remain unauthenticated and TOCTOU risks remain; T5.3/T5.5 stay BLOCKED. No pilot/campaign, training, hosted calls or adjudication.

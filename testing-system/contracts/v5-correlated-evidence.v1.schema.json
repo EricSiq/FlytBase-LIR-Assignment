@@ -1,0 +1,335 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:incident-testing:v5-correlated-evidence:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "provenanceStatus",
+    "ageSensitiveLabelsAllowed",
+    "clockMethod",
+    "clockUncertaintyMs",
+    "timingStatus",
+    "browserCoverageStatus",
+    "correlatedCount",
+    "missingObservations",
+    "duplicateEvents",
+    "outOfOrderEvents",
+    "incompleteObservations",
+    "timeline"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "provenanceStatus": {
+      "const": "caller-asserted-unverified"
+    },
+    "ageSensitiveLabelsAllowed": {
+      "const": false
+    },
+    "clockMethod": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "clockUncertaintyMs": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "timingStatus": {
+      "enum": [
+        "unknown",
+        "reported-bounded"
+      ]
+    },
+    "browserCoverageStatus": {
+      "enum": [
+        "unknown",
+        "expected-participants-specified"
+      ]
+    },
+    "correlatedCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "missingObservations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eventId",
+          "missingDomains"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "missingDomains": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "duplicateEvents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "domain",
+          "eventId",
+          "seq"
+        ],
+        "properties": {
+          "domain": {
+            "enum": [
+              "source",
+              "service",
+              "browser"
+            ]
+          },
+          "eventId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      }
+    },
+    "outOfOrderEvents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "domain",
+          "scope",
+          "eventId",
+          "seq",
+          "prevSeq"
+        ],
+        "properties": {
+          "domain": {
+            "enum": [
+              "source",
+              "service",
+              "browser"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "minLength": 1
+          },
+          "eventId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "prevSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      }
+    },
+    "incompleteObservations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "domain",
+          "index",
+          "eventId"
+        ],
+        "properties": {
+          "domain": {
+            "enum": [
+              "source",
+              "service",
+              "browser"
+            ]
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "eventId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eventId",
+          "source",
+          "service",
+          "browser",
+          "browsers",
+          "correlated"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sourceAttemptId",
+                  "sourceSeq",
+                  "sourceMonotonicMs"
+                ],
+                "properties": {
+                  "sourceAttemptId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sourceSeq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "sourceMonotonicMs": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "service": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "incidentId",
+                  "incidentSeq",
+                  "receivedAtUtcMs"
+                ],
+                "properties": {
+                  "incidentId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "incidentSeq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "receivedAtUtcMs": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "browser": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "participantAliasId",
+                  "observedSeq",
+                  "browserMonotonicMs"
+                ],
+                "properties": {
+                  "participantAliasId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "observedSeq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "browserMonotonicMs": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "browsers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "participantAliasId",
+                "observedSeq",
+                "browserMonotonicMs"
+              ],
+              "properties": {
+                "participantAliasId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "observedSeq": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "browserMonotonicMs": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "correlated": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

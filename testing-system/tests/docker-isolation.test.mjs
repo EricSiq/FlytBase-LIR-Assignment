@@ -36,7 +36,7 @@ test('docker probe rejects invalid and cyclic inputs before spawn', async () => 
 
 test('minimal Docker probe receives review records and reports selected configuration observations while T5.3 remains blocked', { skip: !dockerReady }, async () => {
   const projected = projectForReview({
-    runId: 'run-alpha', participantId: 'part-1', deviceId: 'drone-1',
+    runId: 'source-run-alpha', participantId: 'source-participant-alpha', deviceId: 'source-device-alpha',
     windowStartUtcMs: 1000, windowEndUtcMs: 5000,
     records: [{ seq: 1, observedUtcMs: 1500, topic: 'marker', connectionStatus: 'connected', displayedState: 'live', clockUncertaintyMs: null }],
   });

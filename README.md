@@ -46,6 +46,8 @@ npm --prefix generator test
 
 Browser and video checks need Chromium, loopback access, and FFmpeg. Record pass, fail, and skip counts for the environment used; a skipped or blocked check is not a pass. The suites use synthetic data and mocked model providers.
 
+Some testing-system integration tests also use the local Docker daemon and an already available `node:22-alpine` image. They skip when that image or daemon is unavailable. Docker is optional for the participant demo; a passing container test does not establish a blind-evaluation boundary.
+
 To reproduce the controlled browser defect demonstration:
 
 ```powershell
@@ -76,7 +78,7 @@ Isolated scenarios ──► browser / source evidence ──► deterministic c
 
 The service owns incident membership, scoped reads and writes, ordered events, and reconnect snapshots. The browser retains last-known information and reports freshness per item rather than treating a connected stream as proof that all data is current. The map is a fixed-zoom view with a coordinate fallback; selected drone identity is shared with telemetry and the synthetic sample. Client receipt and participant acknowledgement are reported separately.
 
-The testing system compares source, service, and browser observations and returns `PASS`, `FAIL`, `INCONCLUSIVE`, or `BLOCKED` according to available evidence. A permission-restricted Node child accesses scoped tools and model providers through a broker. Artifact manifests contain local integrity hashes, not independently authenticated provenance.
+The testing system compares source, service, and browser observations and returns `PASS`, `FAIL`, `INCONCLUSIVE`, or `BLOCKED` according to available evidence. A permission-restricted Node child accesses scoped tools and model providers through a broker. Research tests also run the actual investigator worker and loop in a restricted Docker container with a mocked model and host-side broker. These tests are not a production deployment or an independent isolation review. Artifact manifests contain local integrity hashes, not independently authenticated provenance.
 
 ## Repository structure
 
@@ -93,4 +95,6 @@ The testing system compares source, service, and browser observations and return
 
 ## Current limits
 
-OS-enforced blind evaluation remains **blocked**: the investigator shares an OS user with the evaluator despite the brokered child boundary. Map tolerance and freshness thresholds are provisional. The system lacks operational identity assurance, a real drone feed, field validation, and comprehensive accessibility and load testing. The generator's original policy-v2 labels have a known defect, and its v4 research derivative has an inconclusive quality gate; neither should be presented as a validated correctness oracle.
+OS-enforced blind evaluation remains **blocked** pending independent review of the deployed investigator/evaluator boundary and its side channels. The normal brokered Node child shares an OS user with the evaluator; the separate Docker fixture exercises additional controls but does not close that gate.
+
+The v5 three-case synthetic pilot is non-blind, unreviewed research, with no measured cross-clock bound; its pilot-only cases are excluded from training, validation and test splits. The proposed v5 campaign and human-review process are not approved or complete. The model owner and independent reviewers remain unassigned. The generator's original policy-v2 labels have a known defect, and its v4 research derivative is `INCONCLUSIVE` and unapproved for training. Local hashes are not authenticated provenance. Map tolerance and freshness thresholds remain provisional; operational identity, real feeds, field validation, accessibility and load testing remain incomplete.

@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { correlateSourceServiceBrowserEvidence } from '../src/v5-evidence-correlation.mjs';
+import { correlateSourceServiceBrowserEvidence, validateV5CorrelatedEvidence } from '../src/v5-evidence-correlation.mjs';
 import { adjudicateDisagreement, buildAdjudicationPacket } from '../src/v5-adjudication-packet.mjs';
+import { evaluateClockMeasurement } from '../src/v5-clock-protocol.mjs';
 import { projectForReview } from '../src/review-projection.mjs';
 
 test('correlateSourceServiceBrowserEvidence tracks source/service/browser domains and keeps unmeasured clocks unknown', () => {
@@ -66,6 +67,7 @@ test('buildAdjudicationPacket strips evaluatorAliasMap from reviewerPacket, reje
   assert.equal(Object.hasOwn(packet.reviewerPacket, 'evaluatorAliasMap'), false);
   assert.equal(Object.hasOwn(packet.reviewerPacket.projection, 'evaluatorAliasMap'), false);
   assert.equal(packet.reviewerPacket.adjudicationStatus, 'unadjudicated');
+  assert.equal(packet.reviewerPacket.correlatedSummary.browserCoverageStatus, 'unknown');
   assert.equal(packet.evaluatorPrivate.status, 'evaluator-only-never-send-to-reviewer');
 
   const poisoned = buildAdjudicationPacket({
@@ -81,9 +83,11 @@ test('buildAdjudicationPacket strips evaluatorAliasMap from reviewerPacket, reje
   assert.equal(adjudicateDisagreement([review('a')]).label, 'unknown');
   assert.equal(adjudicateDisagreement([review('a'), review('a')], opts).label, 'unknown');
   assert.equal(adjudicateDisagreement([review('a'), review('b')]).label, 'unknown');
+  assert.equal(adjudicateDisagreement([review('a'), review('b')], { ...opts, evidenceComplete: 'yes' }).label, 'unknown');
   assert.equal(adjudicateDisagreement([review('a'), review('b')], { ...opts, observedEvidenceRefs: ['other'] }).label, 'unknown');
   assert.equal(adjudicateDisagreement([review('a'), review('b')], opts).label, 'negative');
   assert.equal(buildAdjudicationPacket({ projectionResult: { ...projectionResult, projection: { ...projectionResult.projection, hiddenMetadata: 'secret' } }, correlatedEvidence: correlated }).ok, false);
+  assert.equal(buildAdjudicationPacket({ projectionResult, correlatedEvidence: { ...correlated, clockMethod: { secret: 'private' } } }).ok, false);
 });
 
 test('correlation distinguishes browser participants and requires a declared measurement method', () => {
@@ -114,4 +118,72 @@ test('correlation flags malformed negative timestamps and adjudication rejects n
   const opts = { evidenceComplete: true, observedEvidenceRefs: ['ev-1'] };
   assert.equal(adjudicateDisagreement([review(), review({ reviewerId: 'rev-2', reviewStatus: 'agent-reviewed' })], opts).unknownReason, 'invalid-or-non-independent-reviews');
   assert.equal(adjudicateDisagreement([review(), review({ reviewerId: 'rev-2', participantAliasId: 'part-other' })], opts).unknownReason, 'review-scope-mismatch');
+});
+
+test('evaluateClockMeasurement distinguishes reported-bounded from unknown and blocks age-sensitive labels without review', () => {
+  const validInput = {
+    domainA: 'sourceMonotonicMs',
+    domainB: 'browserMonotonicMs',
+    method: 'loopback-rtt-echo',
+    intervalMs: 1000,
+    coveredIntervalMs: 1000,
+    reportedDriftPpm: 2,
+    clockStepDetected: false,
+    asymmetricDelayDetected: false,
+    rttSamplesMs: [2, 4, 6],
+    reportedBoundMs: 7,
+  };
+  const reported = evaluateClockMeasurement(validInput);
+  assert.equal(reported.status, 'reported-bounded');
+  assert.equal(reported.boundMs, 7);
+  assert.equal(reported.ageSensitiveLabelsAllowed, false);
+  const partial = { method: 'x', intervalMs: 1000, rttSamplesMs: [2], reportedBoundMs: 5 };
+  assert.equal(evaluateClockMeasurement(partial).reason, 'incomplete-interval-coverage');
+  assert.equal(evaluateClockMeasurement({ ...partial, coveredIntervalMs: 1000 }).reason, 'missing-drift-observation');
+  assert.equal(evaluateClockMeasurement({ ...partial, coveredIntervalMs: 1000, reportedDriftPpm: 0 }).reason, 'missing-clock-fault-observation');
+  const rttOnly = evaluateClockMeasurement({ method: 'loopback-rtt-echo', intervalMs: 1000, rttSamplesMs: [2, 4, 6] });
+  assert.equal(rttOnly.status, 'unknown');
+  assert.equal(rttOnly.boundMs, null);
+  assert.equal(evaluateClockMeasurement({ method: 'x', intervalMs: 1000, rttSamplesMs: [2], reportedBoundMs: -1 }).status, 'unknown');
+
+  assert.equal(evaluateClockMeasurement({ domainA: 'sourceMonotonicMs', domainB: 'sourceMonotonicMs', method: 'x', intervalMs: 1000, rttSamplesMs: [2] }).status, 'unknown');
+  assert.equal(evaluateClockMeasurement({ method: '', intervalMs: 1000, rttSamplesMs: [2] }).status, 'unknown');
+  assert.equal(evaluateClockMeasurement({ method: 'x', intervalMs: 0, rttSamplesMs: [2] }).status, 'unknown');
+  assert.equal(evaluateClockMeasurement({ method: 'x', intervalMs: 1000, rttSamplesMs: [] }).status, 'unknown');
+  assert.equal(evaluateClockMeasurement({ method: 'x', intervalMs: 1000, rttSamplesMs: [2, -1] }).status, 'unknown');
+  assert.equal(evaluateClockMeasurement({ method: 'x', intervalMs: 1000, rttSamplesMs: [2], reportedBoundMs: 5, clockStepDetected: true }).reason, 'clock-step-detected');
+  assert.equal(evaluateClockMeasurement({ method: 'x', intervalMs: 1000, rttSamplesMs: [2], reportedBoundMs: 5, asymmetricDelayDetected: true }).reason, 'asymmetric-delay-unbounded');
+  assert.equal(evaluateClockMeasurement({ method: 'x', intervalMs: 1000, rttSamplesMs: [2], reportedBoundMs: 5, reportedDriftPpm: 900 }).reason, 'excessive-or-invalid-drift');
+  assert.equal(evaluateClockMeasurement({ method: 'x', intervalMs: 1000, coveredIntervalMs: 500, rttSamplesMs: [2], reportedBoundMs: 5 }).reason, 'incomplete-interval-coverage');
+  assert.equal(evaluateClockMeasurement({ method: 'x', intervalMs: 1000, coveredIntervalMs: 500, rttSamplesMs: [] }).reason, 'incomplete-interval-coverage');
+  assert.equal(evaluateClockMeasurement({ method: 'x', intervalMs: 1000, rttSamplesMs: [] }).reason, 'missing-or-invalid-rtt-samples');
+  assert.equal(evaluateClockMeasurement({ ...validInput, clockStepDetected: 'false' }).reason, 'missing-clock-fault-observation');
+  assert.equal(evaluateClockMeasurement({ ...validInput, asymmetricDelayDetected: 1 }).reason, 'missing-clock-fault-observation');
+  const callerAsserted = evaluateClockMeasurement({
+    domainA: 'sourceMonotonicMs',
+    domainB: 'browserMonotonicMs',
+    method: 'loopback-rtt-echo',
+    intervalMs: 1000,
+    coveredIntervalMs: 1000,
+    reportedDriftPpm: 2,
+    clockStepDetected: false,
+    asymmetricDelayDetected: false,
+    rttSamplesMs: [2, 4, 6],
+    reportedBoundMs: 7,
+    verified: true,
+    ageSensitiveLabelsAllowed: true,
+  });
+  assert.equal(callerAsserted.status, 'reported-bounded');
+  assert.equal(callerAsserted.ageSensitiveLabelsAllowed, false);
+
+  const validCorrelated = correlateSourceServiceBrowserEvidence({
+    sourceEvents: [{ eventId: 'evt-1', sourceAttemptId: 'att-1', sourceSeq: 1, sourceMonotonicMs: 100 }],
+    serviceEvents: [{ eventId: 'evt-1', incidentId: 'inc-1', incidentSeq: 1, receivedAtUtcMs: 1797409400100 }],
+    browserObservations: [{ eventId: 'evt-1', participantAliasId: 'part-a', observedSeq: 1, browserMonotonicMs: 112 }],
+  });
+  assert.equal(validateV5CorrelatedEvidence(validCorrelated).ok, true);
+  assert.equal(validCorrelated.provenanceStatus, 'caller-asserted-unverified');
+  assert.equal(validCorrelated.ageSensitiveLabelsAllowed, false);
+  assert.equal(validateV5CorrelatedEvidence({ ...validCorrelated, ageSensitiveLabelsAllowed: true }).ok, false);
+  assert.equal(validateV5CorrelatedEvidence({ ...validCorrelated, extraField: 1 }).ok, false);
 });

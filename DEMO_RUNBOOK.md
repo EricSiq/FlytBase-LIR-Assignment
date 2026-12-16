@@ -49,7 +49,7 @@ npm --prefix testing-system test
 npm --prefix generator test
 ```
 
-Record the pass, fail and skip counts for each suite. Chromium and FFmpeg must be available for the browser and video checks; a skipped or blocked check is not a pass. These suites use isolated synthetic data and do not call hosted models. The protected reference checkout is not required.
+Record the pass, fail and skip counts for each suite. Chromium and FFmpeg must be available for the browser and video checks; a skipped or blocked check is not a pass. Some testing-system tests additionally require a local Docker daemon and an existing `node:22-alpine` image; they skip if unavailable. Docker is not required to run the participant demo. These suites use synthetic data and mocked model providers. The protected reference checkout is not required.
 
 From the root, `node --test testing-system/tests/demo-flow.test.mjs` starts and closes its own isolated service and two Chromium contexts. It uses the UI to create a marker, simulates a lost response and verifies safe retry, sends a targeted message through the API, and tests reconnect and synthetic feed recovery. A skipped test does not establish success. The browser UI can also send the targeted message.
 
